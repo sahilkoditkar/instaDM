@@ -76,4 +76,64 @@ class UrlPolicyTest {
         assertDecision(Decision.IGNORE, "about:blank")
         assertDecision(Decision.IGNORE, "not a url at all")
     }
+
+    private val chat = "https://www.instagram.com/direct/t/1234567890/"
+
+    private fun assertFrom(expected: Decision, url: String, from: String?) =
+        assertEquals("for $url from $from", expected, UrlPolicy.decide(url, from))
+
+    @Test
+    fun sharedItemsOpenFromAChat() {
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/p/C1abcDEF/", chat)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/p/C1abcDEF/c/17900000000000000/", chat)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/reel/C1abcDEF/", chat)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/reels/C1abcDEF/", chat)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/stories/someone/3500000000000000000/", chat)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/stories/highlights/17800000000000000/", chat)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/p/C1abcDEF/", UrlPolicy.INBOX)
+    }
+
+    @Test
+    fun aSharedItemCanShowItsOwnComments() {
+        val post = "https://www.instagram.com/p/C1abcDEF/"
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/p/C1abcDEF/comments/", post)
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/p/C1abcDEF/c/17900000000000000/", post)
+    }
+
+    @Test
+    fun nothingElseOpensFromASharedItem() {
+        val post = "https://www.instagram.com/p/C1abcDEF/"
+        // "More posts" under it, the author's profile, the next story, the Reels tab.
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/p/OTHER123/", post)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/", post)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/reel/OTHER123/", post)
+        val story = "https://www.instagram.com/stories/someone/3500000000000000000/"
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/someone/3500000000000000001/", story)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/other/3500000000000000002/", story)
+    }
+
+    @Test
+    fun feedsAndProfilesStayBlockedEvenFromAChat() {
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/reels/", chat)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/reels/audio/123/", chat)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/explore/", chat)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/", chat)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/someone/", chat)
+        assertFrom(Decision.TO_INBOX, "https://www.instagram.com/", chat)
+    }
+
+    @Test
+    fun sharedItemsAreBlockedWithoutAChat() {
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/p/C1abcDEF/", null)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/p/C1abcDEF/", "https://www.instagram.com/explore/")
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/p/C1abcDEF/", "https://example.com/direct/t/1/")
+    }
+
+    @Test
+    fun isDirectRecognisesChats() {
+        assertEquals(true, UrlPolicy.isDirect(chat))
+        assertEquals(true, UrlPolicy.isDirect(UrlPolicy.INBOX))
+        assertEquals(false, UrlPolicy.isDirect("https://www.instagram.com/p/C1abcDEF/"))
+        assertEquals(false, UrlPolicy.isDirect(null))
+    }
 }

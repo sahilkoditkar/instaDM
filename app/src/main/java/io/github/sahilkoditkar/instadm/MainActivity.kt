@@ -43,6 +43,10 @@ class MainActivity : AppCompatActivity() {
     private var clearHistoryWhenLoaded = false
     private var lastBlockToastAt = 0L
 
+    /** The page on screen (last one let through), and the last chat you were in. */
+    private var currentUrl: String? = null
+    private var lastChatUrl: String? = null
+
     /** The page fades in once, the first time it has something to show. */
     private var revealed = false
 
@@ -80,7 +84,13 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+                when {
+                    webView.canGoBack() -> webView.goBack()
+                    // Nothing to go back to, but not on the inbox (e.g. after
+                    // being bounced back to a chat): go to the inbox first.
+                    !isInbox(currentUrl) -> webView.loadUrl(UrlPolicy.INBOX)
+                    else -> finish()
+                }
             }
         })
 
@@ -140,7 +150,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false // iframes (captcha etc.) are not navigation
-            return when (UrlPolicy.decide(request.url.toString())) {
+            return when (UrlPolicy.decide(request.url.toString(), currentUrl)) {
                 UrlPolicy.Decision.ALLOW -> false
                 UrlPolicy.Decision.TO_INBOX -> { view.loadUrl(UrlPolicy.INBOX); true }
                 UrlPolicy.Decision.BLOCK -> { showBlocked(); true }
@@ -152,19 +162,22 @@ class MainActivity : AppCompatActivity() {
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             // Instagram is a single-page app: tapping Reels changes the URL
             // with history.pushState and never "loads" a page. Catch it here.
-            when (UrlPolicy.decide(url)) {
-                UrlPolicy.Decision.ALLOW -> Unit
-                UrlPolicy.Decision.BLOCK -> { showBlocked(); bounceToInbox(view) }
+            when (UrlPolicy.decide(url, currentUrl)) {
+                UrlPolicy.Decision.ALLOW -> {
+                    currentUrl = url
+                    if (UrlPolicy.isDirect(url)) lastChatUrl = url
+                }
+                UrlPolicy.Decision.BLOCK -> { showBlocked(); bounceBack(view) }
                 UrlPolicy.Decision.TO_INBOX, UrlPolicy.Decision.EXTERNAL,
-                UrlPolicy.Decision.IGNORE -> if (url != "about:blank") bounceToInbox(view)
+                UrlPolicy.Decision.IGNORE -> if (url != "about:blank") bounce(view, UrlPolicy.INBOX)
             }
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            when (UrlPolicy.decide(url)) {
+            when (UrlPolicy.decide(url, currentUrl)) {
                 UrlPolicy.Decision.ALLOW -> Unit
-                UrlPolicy.Decision.BLOCK -> { view.stopLoading(); showBlocked(); bounceToInbox(view) }
-                else -> if (url != "about:blank") { view.stopLoading(); bounceToInbox(view) }
+                UrlPolicy.Decision.BLOCK -> { view.stopLoading(); showBlocked(); bounceBack(view) }
+                else -> if (url != "about:blank") { view.stopLoading(); bounce(view, UrlPolicy.INBOX) }
             }
         }
 
@@ -175,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         override fun onPageFinished(view: WebView, url: String?) {
             reveal(view) // in case onPageCommitVisible didn't fire
             pendingFallbackJs?.let { view.evaluateJavascript(it, null) }
-            if (clearHistoryWhenLoaded && UrlPolicy.decide(url) == UrlPolicy.Decision.ALLOW) {
+            if (clearHistoryWhenLoaded && UrlPolicy.decide(url, currentUrl) == UrlPolicy.Decision.ALLOW) {
                 clearHistoryWhenLoaded = false
                 view.clearHistory()
             }
@@ -215,7 +228,13 @@ class MainActivity : AppCompatActivity() {
         view.animate().alpha(1f).setDuration(220).start()
     }
 
-    private fun bounceToInbox(view: WebView) {
+    private fun isInbox(url: String?): Boolean =
+        url != null && UrlPolicy.isDirect(url) && url.substringBefore('?').trimEnd('/').endsWith("/direct/inbox")
+
+    /** Refused page: back to the chat you came from, or the inbox. */
+    private fun bounceBack(view: WebView) = bounce(view, lastChatUrl ?: UrlPolicy.INBOX)
+
+    private fun bounce(view: WebView, target: String) {
         val now = System.currentTimeMillis()
         while (recentBounces.isNotEmpty() && now - recentBounces.first() > BOUNCE_WINDOW_MS) {
             recentBounces.removeFirst()
@@ -229,7 +248,7 @@ class MainActivity : AppCompatActivity() {
         }
         recentBounces.addLast(now)
         clearHistoryWhenLoaded = true
-        view.loadUrl(UrlPolicy.INBOX)
+        view.loadUrl(target)
     }
 
     private fun showBlocked() {
