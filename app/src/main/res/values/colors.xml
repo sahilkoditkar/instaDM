@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#FFFFFF</color>
+    <color name="bar_fg">#FF111111</color>
+    <color name="bar_fg_dim">#FF8E8E8E</color>
+    <color name="bar_divider">#FFDBDBDB</color>
 </resources>

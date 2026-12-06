@@ -3,9 +3,15 @@ package io.github.sahilkoditkar.instadm
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -14,12 +20,18 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -27,25 +39,42 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * A WebView that only ever shows Instagram's DMs. [UrlPolicy] decides every
+ * A WebView that only ever shows Instagram's DMs (plus, once you've told it
+ * your username, your own profile and Saved). [UrlPolicy] decides every
  * navigation; this class just enforces it at each point WebView exposes:
  * - link taps and server redirects  -> shouldOverrideUrlLoading
  * - in-page (single-page-app) route changes, which don't trigger a load
  *                                   -> doUpdateVisitedHistory
  * - anything that still starts loading -> onPageStarted (last line of defence)
+ *
+ * Below the page sits a small native tab bar (Messages, Saved, Profile). It
+ * is part of the app's layout, not drawn over the website, and is shown only
+ * on the inbox, your profile and your Saved: never inside a chat or while
+ * the keyboard is open.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var root: LinearLayout
+    private lateinit var barBox: LinearLayout
+    private val tabViews = mutableMapOf<UrlPolicy.Tab, Pair<ImageView, TextView>>()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     /** Set after bouncing off a blocked page, so Back can't return to it. */
     private var clearHistoryWhenLoaded = false
     private var lastBlockToastAt = 0L
 
-    /** The page on screen (last one let through), and the last chat you were in. */
+    /** The page on screen (last one let through), and the last safe page to return to. */
     private var currentUrl: String? = null
-    private var lastChatUrl: String? = null
+    private var returnUrl: String? = null
+
+    /** Your Instagram username, once given: unlocks your own profile and Saved. */
+    private var username: String? = null
+
+    /** Bottom insets: navigation bar, and the keyboard when it's open. */
+    private var navInset = 0
+    private var imeInset = 0
+    private var imeVisible = false
 
     /** The page fades in once, the first time it has something to show. */
     private var revealed = false
@@ -64,21 +93,31 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(this)
+        username = UrlPolicy.normalizeUsername(prefs().getString(KEY_USERNAME, null))
+
         webView = createWebView()
-        root.addView(
-            webView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
+        barBox = createBar()
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
+            addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(
+                barBox,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
         setContentView(root)
 
         // Keep the page out from under the status and navigation bars
-        // (apps targeting Android 15+ are drawn edge to edge).
+        // (apps targeting Android 15+ are drawn edge to edge). The bottom
+        // edge depends on whether the tab bar or the keyboard is showing.
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
-            )
-            view.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.updatePadding(left = bars.left, top = bars.top, right = bars.right)
+            navInset = bars.bottom
+            imeInset = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            updateBar()
             WindowInsetsCompat.CONSUMED
         }
 
@@ -94,6 +133,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        updateBar()
         if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(UrlPolicy.INBOX)
         }
@@ -123,6 +163,147 @@ class MainActivity : AppCompatActivity() {
         webChromeClient = Chrome()
     }
 
+    // ---- Bottom bar ------------------------------------------------------
+
+    private fun createBar(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
+            visibility = View.GONE
+        }
+        box.addView(
+            View(this).apply { setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bar_divider)) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
+        )
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val ripple = TypedValue().also {
+            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, it, true)
+        }.resourceId
+        listOf(
+            Triple(UrlPolicy.Tab.MESSAGES, R.drawable.ic_tab_messages, R.string.tab_messages),
+            Triple(UrlPolicy.Tab.SAVED, R.drawable.ic_tab_saved, R.string.tab_saved),
+            Triple(UrlPolicy.Tab.PROFILE, R.drawable.ic_tab_profile, R.string.tab_profile),
+        ).forEach { (tab, icon, label) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundResource(ripple)
+                contentDescription = getString(label)
+                setOnClickListener { openTab(tab) }
+                if (tab != UrlPolicy.Tab.MESSAGES) {
+                    setOnLongClickListener { askUsername(then = tab); true }
+                }
+            }
+            val image = ImageView(this).apply { setImageResource(icon) }
+            item.addView(image, LinearLayout.LayoutParams(dp(24), dp(24)))
+            val text = TextView(this).apply {
+                setText(label)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            item.addView(
+                text,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(2) },
+            )
+            row.addView(item, LinearLayout.LayoutParams(0, dp(56), 1f))
+            tabViews[tab] = image to text
+        }
+        box.addView(row)
+        return box
+    }
+
+    /** Shows or hides the bar for the current page and keyboard, and highlights the current tab. */
+    private fun updateBar() {
+        if (!::root.isInitialized) return
+        val tab = UrlPolicy.tabFor(currentUrl, username)
+        val show = tab != null && !imeVisible
+        barBox.visibility = if (show) View.VISIBLE else View.GONE
+        barBox.updatePadding(bottom = navInset)
+        root.updatePadding(
+            bottom = when {
+                imeVisible -> maxOf(imeInset, navInset)
+                show -> 0 // the bar already sits above the navigation bar
+                else -> navInset
+            },
+        )
+        val on = ContextCompat.getColor(this, R.color.bar_fg)
+        val off = ContextCompat.getColor(this, R.color.bar_fg_dim)
+        tabViews.forEach { (t, views) ->
+            val color = if (t == tab) on else off
+            views.first.imageTintList = ColorStateList.valueOf(color)
+            views.second.setTextColor(color)
+            views.second.typeface = if (t == tab) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
+
+    private fun openTab(tab: UrlPolicy.Tab) {
+        val path = when (tab) {
+            UrlPolicy.Tab.MESSAGES -> "/direct/inbox/"
+            UrlPolicy.Tab.SAVED, UrlPolicy.Tab.PROFILE -> {
+                val u = username ?: return askUsername(then = tab)
+                if (tab == UrlPolicy.Tab.SAVED) "/$u/saved/" else "/$u/"
+            }
+        }
+        val url = "https://www.instagram.com$path"
+        if (UrlPolicy.tabFor(currentUrl, username) == tab) return
+        // Instagram keeps its own (hidden) links to the inbox and your
+        // profile in the page; clicking one switches instantly without
+        // reloading the site. If there isn't one (Saved), load the page.
+        // `path` is built from a validated username, so it is safe to embed.
+        if (currentUrl != null) {
+            webView.evaluateJavascript(
+                "(function(){var a=document.querySelector('a[href=\"$path\"]');" +
+                    "if(a){a.click();return true}return false})()",
+            ) { clicked -> if (clicked != "true") webView.loadUrl(url) }
+        } else {
+            webView.loadUrl(url)
+        }
+    }
+
+    private fun askUsername(then: UrlPolicy.Tab?) {
+        val input = EditText(this).apply {
+            hint = getString(R.string.username_hint)
+            setText(username.orEmpty())
+            setSelection(text.length)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val frame = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.username_title)
+            .setMessage(R.string.username_message)
+            .setView(frame)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            // Set here, not in the builder, so a bad entry keeps the dialog open.
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val u = UrlPolicy.normalizeUsername(input.text.toString())
+                if (u == null) {
+                    input.error = getString(R.string.username_invalid)
+                    return@setOnClickListener
+                }
+                username = u
+                prefs().edit { putString(KEY_USERNAME, u) }
+                dialog.dismiss()
+                updateBar()
+                then?.let(::openTab)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    // ---- Page script and navigation policy ---------------------------------
+
     /**
      * Injects assets/instadm-page.js into Instagram's pages: hides the Home,
      * Explore and Reels buttons and removes "Open the app" banners and
@@ -146,11 +327,13 @@ class MainActivity : AppCompatActivity() {
     /** Used on old WebViews without document-start scripts: injected after each load. */
     private var pendingFallbackJs: String? = null
 
+    private fun decide(url: String?) = UrlPolicy.decide(url, currentUrl, username)
+
     private inner class PolicyClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false // iframes (captcha etc.) are not navigation
-            return when (UrlPolicy.decide(request.url.toString(), currentUrl)) {
+            return when (decide(request.url.toString())) {
                 UrlPolicy.Decision.ALLOW -> false
                 UrlPolicy.Decision.TO_INBOX -> { view.loadUrl(UrlPolicy.INBOX); true }
                 UrlPolicy.Decision.BLOCK -> { showBlocked(); true }
@@ -162,10 +345,11 @@ class MainActivity : AppCompatActivity() {
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             // Instagram is a single-page app: tapping Reels changes the URL
             // with history.pushState and never "loads" a page. Catch it here.
-            when (UrlPolicy.decide(url, currentUrl)) {
+            when (decide(url)) {
                 UrlPolicy.Decision.ALLOW -> {
                     currentUrl = url
-                    if (UrlPolicy.isDirect(url)) lastChatUrl = url
+                    if (UrlPolicy.isSafeReturn(url, username)) returnUrl = url
+                    updateBar()
                 }
                 UrlPolicy.Decision.BLOCK -> { showBlocked(); bounceBack(view) }
                 UrlPolicy.Decision.TO_INBOX, UrlPolicy.Decision.EXTERNAL,
@@ -174,7 +358,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            when (UrlPolicy.decide(url, currentUrl)) {
+            when (decide(url)) {
                 UrlPolicy.Decision.ALLOW -> Unit
                 UrlPolicy.Decision.BLOCK -> { view.stopLoading(); showBlocked(); bounceBack(view) }
                 else -> if (url != "about:blank") { view.stopLoading(); bounce(view, UrlPolicy.INBOX) }
@@ -188,7 +372,7 @@ class MainActivity : AppCompatActivity() {
         override fun onPageFinished(view: WebView, url: String?) {
             reveal(view) // in case onPageCommitVisible didn't fire
             pendingFallbackJs?.let { view.evaluateJavascript(it, null) }
-            if (clearHistoryWhenLoaded && UrlPolicy.decide(url, currentUrl) == UrlPolicy.Decision.ALLOW) {
+            if (clearHistoryWhenLoaded && decide(url) == UrlPolicy.Decision.ALLOW) {
                 clearHistoryWhenLoaded = false
                 view.clearHistory()
             }
@@ -231,8 +415,8 @@ class MainActivity : AppCompatActivity() {
     private fun isInbox(url: String?): Boolean =
         url != null && UrlPolicy.isDirect(url) && url.substringBefore('?').trimEnd('/').endsWith("/direct/inbox")
 
-    /** Refused page: back to the chat you came from, or the inbox. */
-    private fun bounceBack(view: WebView) = bounce(view, lastChatUrl ?: UrlPolicy.INBOX)
+    /** Refused page: back to the chat or own page you came from, or the inbox. */
+    private fun bounceBack(view: WebView) = bounce(view, returnUrl ?: UrlPolicy.INBOX)
 
     private fun bounce(view: WebView, target: String) {
         val now = System.currentTimeMillis()
@@ -286,5 +470,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val MAX_BOUNCES = 4
         const val BOUNCE_WINDOW_MS = 10_000L
+        const val PREFS = "instadm"
+        const val KEY_USERNAME = "username"
     }
 }

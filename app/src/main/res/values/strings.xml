@@ -4,4 +4,11 @@
     <string name="blocked_toast">Only DMs here. That page is blocked.</string>
     <string name="no_browser">No browser found to open that link.</string>
     <string name="redirect_loop">Instagram keeps redirecting away from DMs. Reopen the app to try again.</string>
+    <string name="tab_messages">Messages</string>
+    <string name="tab_saved">Saved</string>
+    <string name="tab_profile">Profile</string>
+    <string name="username_title">Your Instagram username</string>
+    <string name="username_message">InstaDM needs it once, to open your profile and Saved. Everyone else\'s profile stays blocked. Long-press Saved or Profile to change it.</string>
+    <string name="username_hint">username</string>
+    <string name="username_invalid">That doesn\'t look like an Instagram username.</string>
 </resources>

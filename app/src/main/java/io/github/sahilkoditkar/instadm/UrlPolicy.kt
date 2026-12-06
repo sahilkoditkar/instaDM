@@ -8,9 +8,13 @@ import java.net.URI
  * Explore, profiles, posts) is refused. Links to other sites open in the
  * phone's browser instead of inside the app.
  *
- * One exception: something shared with you in a chat (a post, a comment on
- * it, a reel, a story) may open when you tap it IN a chat. Only that one
- * item: from there, every other post or profile is still refused.
+ * Two exceptions:
+ * - Your own profile and Saved, once you've told the app your username.
+ *   Everyone else's profile stays blocked.
+ * - Something shared with you in a chat (a post, a comment on it, a reel, a
+ *   story), or a post on your own profile/Saved, opens when you tap it
+ *   there. Only that one item: from it, every other post or profile is
+ *   still refused.
  *
  * Pure Kotlin (java.net.URI, no Android types) so it is unit-tested.
  */
@@ -48,13 +52,71 @@ object UrlPolicy {
         "/two_factor",
         "/challenge/",
         "/auth_platform/",
+        "/accounts/edit", // edit profile: only ever your own
     )
+
+    /** Instagram usernames: letters, digits, dots and underscores, up to 30. */
+    private val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
+
+    /** Instagram's own top-level pages: never accepted as "your username". */
+    private val RESERVED = setOf(
+        "direct", "explore", "reels", "reel", "p", "tv", "stories", "accounts", "challenge",
+        "two_factor", "auth_platform", "about", "legal", "developer", "web", "api", "emails",
+        "session", "oauth", "privacy", "help", "graphql", "ajax", "static", "data",
+    )
+
+    /** Cleans what someone typed ("@Name ") into a username, or null if it isn't one. */
+    fun normalizeUsername(input: String?): String? {
+        val u = input?.trim()?.removePrefix("@")?.trim()?.lowercase() ?: return null
+        return if (USERNAME.matches(u) && u !in RESERVED) u else null
+    }
+
+    fun profileUrl(username: String) = "https://www.instagram.com/$username/"
+    fun savedUrl(username: String) = "https://www.instagram.com/$username/saved/"
+
+    /** The app's bottom-bar tabs. */
+    enum class Tab { MESSAGES, SAVED, PROFILE }
+
+    /**
+     * Which bottom-bar tab a page belongs to, or null where the bar should be
+     * hidden (inside a chat, on a post, on login pages).
+     */
+    fun tabFor(url: String?, username: String?): Tab? {
+        val path = instagramPath(url) ?: return null
+        val seg = segments(path)
+        // The chat list and its tabs (Primary, General, Requests); not a chat itself.
+        if (seg.size >= 2 && seg[0] == "direct" && (seg[1] == "inbox" || seg[1] == "requests")) return Tab.MESSAGES
+        if (username == null || seg.isEmpty() || !seg[0].equals(username, ignoreCase = true)) return null
+        return when {
+            seg.size == 1 -> Tab.PROFILE
+            seg[1] == "saved" -> Tab.SAVED
+            else -> null
+        }
+    }
+
+    /** Your own profile or Saved pages. */
+    private fun isOwnPath(path: String, username: String?): Boolean {
+        if (username == null) return false
+        val seg = segments(path)
+        if (seg.isEmpty() || !seg[0].equals(username, ignoreCase = true)) return false
+        return seg.size == 1 || seg[1] == "saved"
+    }
+
+    /** Pages it's safe to return to after a refusal: chats, your profile, your Saved. */
+    fun isSafeReturn(url: String?, username: String?): Boolean {
+        val path = instagramPath(url) ?: return false
+        return isDirectPath(path) || isOwnPath(path, username)
+    }
+
+    private fun segments(path: String) = path.split('/').filter { it.isNotEmpty() }
 
     /**
      * @param from the page the navigation starts from (the one on screen), if
-     *   known. Only used to let a shared item open from a DM chat.
+     *   known. Only used to let a single item open from a chat or your own pages.
+     * @param username your Instagram username, if set: allows your own
+     *   profile and Saved.
      */
-    fun decide(url: String?, from: String? = null): Decision {
+    fun decide(url: String?, from: String? = null, username: String? = null): Decision {
         if (url.isNullOrBlank()) return Decision.IGNORE
         val uri = try {
             URI(url.trim())
@@ -73,12 +135,14 @@ object UrlPolicy {
         val allowed = ALLOWED_PATH_PREFIXES.any { prefix ->
             if (prefix.endsWith("/")) normalized.startsWith(prefix) else path.startsWith(prefix)
         }
-        if (allowed) return Decision.ALLOW
+        if (allowed || isOwnPath(path, username)) return Decision.ALLOW
 
-        // A shared item, opened from a chat (or the same item, e.g. its comments).
+        // A single item, opened from a chat or your own pages (or the same
+        // item again, e.g. its comments).
         val item = sharedItemKey(path) ?: return Decision.BLOCK
         val fromPath = instagramPath(from) ?: return Decision.BLOCK
-        return if (isDirectPath(fromPath) || sharedItemKey(fromPath) == item) Decision.ALLOW else Decision.BLOCK
+        val fromOk = isDirectPath(fromPath) || isOwnPath(fromPath, username) || sharedItemKey(fromPath) == item
+        return if (fromOk) Decision.ALLOW else Decision.BLOCK
     }
 
     /** True for DM pages: where shared items may be opened from. */

@@ -136,4 +136,67 @@ class UrlPolicyTest {
         assertEquals(false, UrlPolicy.isDirect("https://www.instagram.com/p/C1abcDEF/"))
         assertEquals(false, UrlPolicy.isDirect(null))
     }
+
+    private val me = "my.name_1"
+    private val ig = "https://www.instagram.com"
+
+    @Test
+    fun ownProfileAndSavedOpenOnceUsernameIsSet() {
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/", null, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/My.Name_1/", null, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/saved/", null, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/saved/all-posts/", null, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/accounts/edit/", null, me))
+        // Without a username, or someone else's: blocked.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/", null, null))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/", null, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/saved/", null, me))
+        // Other parts of your own profile that lead elsewhere: blocked.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/followers/", null, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/tagged/", null, me))
+    }
+
+    @Test
+    fun postsOpenOneAtATimeFromYourOwnPages() {
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/p/C1abcDEF/", "$ig/my.name_1/saved/all-posts/", me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/reel/C1abcDEF/", "$ig/my.name_1/", me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/p/OTHER123/", "$ig/p/C1abcDEF/", me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/p/C1abcDEF/", "$ig/someone/", me))
+    }
+
+    @Test
+    fun tabsForTheBottomBar() {
+        assertEquals(UrlPolicy.Tab.MESSAGES, UrlPolicy.tabFor(UrlPolicy.INBOX, me))
+        assertEquals(UrlPolicy.Tab.MESSAGES, UrlPolicy.tabFor("$ig/direct/inbox", null))
+        assertEquals(UrlPolicy.Tab.MESSAGES, UrlPolicy.tabFor("$ig/direct/inbox/general/", me))
+        assertEquals(UrlPolicy.Tab.MESSAGES, UrlPolicy.tabFor("$ig/direct/requests/", me))
+        assertEquals(UrlPolicy.Tab.PROFILE, UrlPolicy.tabFor("$ig/my.name_1/", me))
+        assertEquals(UrlPolicy.Tab.SAVED, UrlPolicy.tabFor("$ig/my.name_1/saved/all-posts/", me))
+        // Hidden inside a chat, on a post, on login, and on others' pages.
+        assertEquals(null, UrlPolicy.tabFor(chat, me))
+        assertEquals(null, UrlPolicy.tabFor("$ig/p/C1abcDEF/", me))
+        assertEquals(null, UrlPolicy.tabFor("$ig/accounts/login/", me))
+        assertEquals(null, UrlPolicy.tabFor("$ig/someone/", me))
+        assertEquals(null, UrlPolicy.tabFor("$ig/my.name_1/", null))
+    }
+
+    @Test
+    fun usernamesAreCleanedAndChecked() {
+        assertEquals("my.name_1", UrlPolicy.normalizeUsername("  @My.Name_1 "))
+        assertEquals(null, UrlPolicy.normalizeUsername(""))
+        assertEquals(null, UrlPolicy.normalizeUsername("has space"))
+        assertEquals(null, UrlPolicy.normalizeUsername("../direct"))
+        assertEquals(null, UrlPolicy.normalizeUsername("a".repeat(31)))
+        // A "username" that is really one of Instagram's own pages must not unlock it.
+        assertEquals(null, UrlPolicy.normalizeUsername("explore"))
+        assertEquals(null, UrlPolicy.normalizeUsername("Reels"))
+        assertEquals(null, UrlPolicy.normalizeUsername("p"))
+    }
+
+    @Test
+    fun safeReturnPages() {
+        assertEquals(true, UrlPolicy.isSafeReturn(chat, me))
+        assertEquals(true, UrlPolicy.isSafeReturn("$ig/my.name_1/saved/", me))
+        assertEquals(false, UrlPolicy.isSafeReturn("$ig/p/C1abcDEF/", me))
+    }
 }

@@ -9,7 +9,9 @@ WebView. Every page the site tries to open is checked first:
 |---|---|
 | DMs (`/direct/...`) and login pages | Opens |
 | Instagram's home page (where login lands) | Sent to your inbox |
-| Anything else on Instagram: feed, Reels, Explore, posts, profiles, stories | Blocked, with a short message |
+| A post, reel, comment or story someone sends you, tapped in the chat | Opens (just that one item) |
+| Your own profile and Saved (after you enter your username once) | Opens; posts there open one at a time |
+| Anything else on Instagram: feed, Reels, Explore, other people's profiles, the next post or story | Blocked, with a short message |
 | Other websites (links people send you) | Open in your phone's browser |
 
 The Home, Explore and Reels buttons are also hidden, so there's nothing to tap, and
@@ -19,6 +21,13 @@ their own "Not now" button where they have one). That part is cosmetic, in
 blocked even if Instagram changes its buttons. The banner remover only acts on boxes
 pinned to the screen and never on anything containing the message box or a
 conversation, so it can't hide your chats.
+
+**Bottom bar:** Messages, Saved and Profile. It's a normal Android bar below the page,
+not something drawn over Instagram's site, and it only appears on the inbox, your profile
+and your Saved; it hides inside a chat and while the keyboard is open. The first time you
+tap Saved or Profile it asks for your Instagram username (stored only on the phone);
+long-press either tab to change it. Instagram's own page names (`explore`, `reels`, ...)
+are refused as usernames, so they can't be used to unlock those pages.
 
 **Reels sent in DMs:** Instagram plays them in a viewer on top of the chat. You can watch
 the one you opened, but swiping up or down to the next reel does nothing; close it with
