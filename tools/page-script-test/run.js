@@ -18,6 +18,7 @@ const fs = require('fs');
     navhome: 'hidden', navreels: 'hidden', navexplore: 'hidden', navdm: 'visible',
     c4: 'visible', c7: 'visible', c7msg: 'visible', c7box: 'visible', c8: 'visible', c9: 'visible',
     c6: 'removed', c10: 'hidden',
+    tabbar: 'hidden', tabcreate: 'hidden', tabprofile: 'hidden', c12: 'visible', c12box: 'visible', c13: 'visible', c13link: 'visible',
   };
   let fail = 0;
   for (const [id, want] of Object.entries(expect)) {

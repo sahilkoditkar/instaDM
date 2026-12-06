@@ -14,7 +14,8 @@ WebView. Every page the site tries to open is checked first:
 | Anything else on Instagram: feed, Reels, Explore, other people's profiles, the next post or story | Blocked, with a short message |
 | Other websites (links people send you) | Open in your phone's browser |
 
-The Home, Explore and Reels buttons are also hidden, so there's nothing to tap, and
+The Home, Explore and Reels buttons are also hidden, so there's nothing to tap, as is
+Instagram's own bottom tab bar on profile pages (the app's bar replaces it), and
 "Open the app" / "Use the app" banners and pop-ups are removed (pop-ups are closed with
 their own "Not now" button where they have one). That part is cosmetic, in
 [`instadm-page.js`](app/src/main/assets/instadm-page.js); the pages themselves are

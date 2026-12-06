@@ -43,4 +43,10 @@ setTimeout(function () {
   bd.innerHTML = '<div role="dialog"><p>Use the app for the best experience</p><button id="c10x" aria-label="Close">x</button></div>';
   document.body.appendChild(bd);
 }, 900);
-</script></body></html>
+</script><!-- 11: Instagram's own bottom tab bar (fixed, full width): hidden whole -->
+<div id="tabbar" style="position:fixed;left:0;right:0;bottom:0;height:50px;display:flex;background:#fff"><a href="/">H</a><a href="/explore/">E</a><a href="/reels/">R</a><a id="tabcreate" href="/create/">+</a><a href="/direct/inbox/">M</a><a id="tabprofile" href="/me/">me</a></div>
+<!-- 12: bottom composer that happens to hold links: never hidden -->
+<div id="c12" style="position:fixed;left:0;right:0;bottom:0;height:60px"><a href="/">x</a><a href="/direct/inbox/">y</a><textarea id="c12box"></textarea></div>
+<!-- 13: small pinned bottom bar with one inbox link: not a tab bar -->
+<div id="c13" style="position:fixed;left:0;right:0;bottom:0;height:40px"><a id="c13link" href="/direct/inbox/">Back to inbox</a></div>
+</body></html>

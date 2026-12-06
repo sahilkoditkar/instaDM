@@ -1,7 +1,8 @@
 /*
  * Injected into instagram.com by InstaDM.
  *
- * 1. Hides the Home, Explore and Reels buttons, and app-store / open-in-app links.
+ * 1. Hides the Home, Explore and Reels buttons, app-store / open-in-app links,
+ *    and Instagram's own bottom tab bar (the app has its own native bar).
  * 2. Removes "Open the app" / "Use the app" banners and pop-ups.
  * 3. Locks the full-screen reel viewer: a reel opened from a DM plays, but
  *    swiping up/down to the next reel does nothing.
@@ -195,6 +196,47 @@
     hide(outermostWrapper(box));
   }
 
+  // ---- Instagram's bottom tab bar --------------------------------------------
+  // Recognised by what it is rather than by class names (which change): a
+  // short, full-width box pinned to the bottom of the screen holding at least
+  // two of Instagram's main links. Never a box with a text box in it, so the
+  // message composer can't be mistaken for it.
+  var TAB_LINKS = 'a[href="/"], a[href="/explore/"], a[href="/reels/"], a[href="/direct/inbox/"]';
+
+  function tabBarFor(link) {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var el = link.parentElement;
+    for (var i = 0; el && el !== document.body && i < MAX_CLIMB; i++, el = el.parentElement) {
+      var pos = window.getComputedStyle(el).position;
+      if (pos !== 'fixed' && pos !== 'sticky') continue;
+      var r = el.getBoundingClientRect();
+      var atBottom = r.bottom >= vh - 4 && r.top >= vh / 2;
+      if (!atBottom || r.width < vw * 0.9 || r.height > 120) return null;
+      if (hasTextInput(el) || el.querySelectorAll(TAB_LINKS).length < 2) return null;
+      return el;
+    }
+    return null;
+  }
+
+  /** Whether any changed element is, or holds, one of those links (no layout needed). */
+  var tabCheck = true;
+  function touchesTabLinks(nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n.nodeType === 1 && (n.matches(TAB_LINKS) || n.querySelector(TAB_LINKS))) return true;
+    }
+    return false;
+  }
+
+  function hideTabBar() {
+    var links = document.querySelectorAll(TAB_LINKS);
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].closest('[data-instadm-hidden]')) continue;
+      var bar = tabBarFor(links[i]);
+      if (bar) hide(bar);
+    }
+  }
+
   // ---- Scanning --------------------------------------------------------------
   // The first scan walks the whole page. After that only what changed is
   // checked (new elements, edited text outside the message box), with a full
@@ -270,6 +312,12 @@
     if (!body) return;
     var now = Date.now();
     if (!needFull && dirty.length && now - lastFull > FULL_SCAN_MS) needFull = true;
+    // Finding the tab bar means measuring the layout, so only do it when it
+    // could have changed: full re-checks, page changes, or new tab links.
+    if (tabCheck || needFull || touchesTabLinks(dirty)) {
+      tabCheck = false;
+      try { hideTabBar(); } catch (e) { /* never break the page */ }
+    }
     var roots;
     if (needFull) {
       roots = [body];
@@ -311,6 +359,8 @@
     if (location.pathname === lastPath) return;
     lastPath = location.pathname;
     setTimeout(fadeMain, 30); // let the new page render first
+    tabCheck = true; // the new page may bring Instagram's tab bar back
+    schedule();
   }
   ['pushState', 'replaceState'].forEach(function (name) {
     var original = history[name];
