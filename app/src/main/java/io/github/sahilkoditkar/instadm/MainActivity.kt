@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -37,6 +39,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
 
 /**
  * A WebView that only ever shows Instagram's DMs (plus, once you've told it
@@ -68,8 +71,13 @@ class MainActivity : AppCompatActivity() {
     private var currentUrl: String? = null
     private var returnUrl: String? = null
 
-    /** Your Instagram username, once given: unlocks your own profile and Saved. */
+    /**
+     * Your Instagram username: unlocks your own profile and Saved. Detected
+     * from the logged-in account (see instadm-page.js), or typed in if that
+     * fails; forgotten when you log out.
+     */
     private var username: String? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     /** Bottom insets: navigation bar, and the keyboard when it's open. */
     private var navInset = 0
@@ -191,7 +199,7 @@ class MainActivity : AppCompatActivity() {
                 contentDescription = getString(label)
                 setOnClickListener { openTab(tab) }
                 if (tab != UrlPolicy.Tab.MESSAGES) {
-                    setOnLongClickListener { askUsername(then = tab); true }
+                    setOnLongClickListener { showMenu(); true }
                 }
             }
             val image = ImageView(this).apply { setImageResource(icon) }
@@ -238,13 +246,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openTab(tab: UrlPolicy.Tab) {
-        val path = when (tab) {
-            UrlPolicy.Tab.MESSAGES -> "/direct/inbox/"
-            UrlPolicy.Tab.SAVED, UrlPolicy.Tab.PROFILE -> {
-                val u = username ?: return askUsername(then = tab)
-                if (tab == UrlPolicy.Tab.SAVED) "/$u/saved/" else "/$u/"
-            }
+        if (tab == UrlPolicy.Tab.MESSAGES) return goTo(tab, "/direct/inbox/")
+        // Check who's logged in each time (accounts can be switched); fall
+        // back to the saved name, and ask only if there's neither.
+        findUsername(mayFetch = true) { u ->
+            if (u == null) askUsername(then = tab)
+            else goTo(tab, if (tab == UrlPolicy.Tab.SAVED) "/$u/saved/" else "/$u/")
         }
+    }
+
+    private fun goTo(tab: UrlPolicy.Tab, path: String) {
         val url = "https://www.instagram.com$path"
         if (UrlPolicy.tabFor(currentUrl, username) == tab) return
         // Instagram keeps its own (hidden) links to the inbox and your
@@ -259,6 +270,43 @@ class MainActivity : AppCompatActivity() {
         } else {
             webView.loadUrl(url)
         }
+    }
+
+    /**
+     * Asks the page for the logged-in username and saves it if found. Calls
+     * [done] with it, or with the saved one if the page can't tell.
+     */
+    private fun findUsername(mayFetch: Boolean, attempt: Int = 0, done: (String?) -> Unit) {
+        if (currentUrl == null) return done(username)
+        webView.evaluateJavascript(
+            "window.__instadm && window.__instadm.findUsername ? window.__instadm.findUsername($mayFetch) : null",
+        ) { raw ->
+            val value = try { JSONArray("[$raw]").opt(0) as? String } catch (_: Exception) { null }
+            if (value == "pending" && attempt < 10) {
+                handler.postDelayed({ findUsername(mayFetch, attempt + 1, done) }, 300)
+                return@evaluateJavascript
+            }
+            val found = UrlPolicy.normalizeUsername(value)
+            if (found != null && found != username) saveUsername(found)
+            done(found ?: username)
+        }
+    }
+
+    private fun saveUsername(u: String?) {
+        username = u
+        prefs().edit { if (u == null) remove(KEY_USERNAME) else putString(KEY_USERNAME, u) }
+        updateBar()
+    }
+
+    /** Long-press on Saved or Profile: Instagram's settings, or fix the username. */
+    private fun showMenu() {
+        val name = username?.let { getString(R.string.menu_username, it) }
+            ?: getString(R.string.menu_username_unset)
+        AlertDialog.Builder(this)
+            .setItems(arrayOf(getString(R.string.menu_settings), name)) { _, which ->
+                if (which == 0) webView.loadUrl(UrlPolicy.SETTINGS) else askUsername(then = null)
+            }
+            .show()
     }
 
     private fun askUsername(then: UrlPolicy.Tab?) {
@@ -288,15 +336,15 @@ class MainActivity : AppCompatActivity() {
                     input.error = getString(R.string.username_invalid)
                     return@setOnClickListener
                 }
-                username = u
-                prefs().edit { putString(KEY_USERNAME, u) }
+                saveUsername(u)
                 dialog.dismiss()
-                updateBar()
-                then?.let(::openTab)
+                then?.let { goTo(it, if (it == UrlPolicy.Tab.SAVED) "/$u/saved/" else "/$u/") }
             }
         }
         dialog.show()
     }
+
+    private val refreshUsername = Runnable { findUsername(mayFetch = false) {} }
 
     private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
 
@@ -347,9 +395,16 @@ class MainActivity : AppCompatActivity() {
             // with history.pushState and never "loads" a page. Catch it here.
             when (decide(url)) {
                 UrlPolicy.Decision.ALLOW -> {
+                    if (UrlPolicy.isLogout(url)) saveUsername(null)
                     currentUrl = url
                     if (UrlPolicy.isSafeReturn(url, username)) returnUrl = url
                     updateBar()
+                    // On the inbox, quietly check who's logged in (no network),
+                    // so the tabs already know before you tap them.
+                    if (isInbox(url)) {
+                        handler.removeCallbacks(refreshUsername)
+                        handler.postDelayed(refreshUsername, 1_500)
+                    }
                 }
                 UrlPolicy.Decision.BLOCK -> { showBlocked(); bounceBack(view) }
                 UrlPolicy.Decision.TO_INBOX, UrlPolicy.Decision.EXTERNAL,
@@ -359,7 +414,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             when (decide(url)) {
-                UrlPolicy.Decision.ALLOW -> Unit
+                UrlPolicy.Decision.ALLOW -> if (UrlPolicy.isLogout(url)) saveUsername(null)
                 UrlPolicy.Decision.BLOCK -> { view.stopLoading(); showBlocked(); bounceBack(view) }
                 else -> if (url != "about:blank") { view.stopLoading(); bounce(view, UrlPolicy.INBOX) }
             }
@@ -461,6 +516,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         fileCallback?.onReceiveValue(null)
         fileCallback = null
         webView.destroy()

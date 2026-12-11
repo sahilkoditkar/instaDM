@@ -26,6 +26,24 @@ const fs = require('fs');
     const ok = got === want; if (!ok) fail++;
     console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: want ${want}, got ${got}`);
   }
+  // Username detection: from Instagram's own Profile button only.
+  const check = (name, ok) => { if (!ok) fail++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
+  check('username from nav', await page.evaluate(() => window.__instadm.findUsername(false)) === 'me');
+  // Two different "Profile" buttons: don't guess.
+  await page.evaluate(() => { const n = document.querySelector('nav'); const a = document.createElement('a'); a.href = '/other/'; a.setAttribute('href', '/other/'); a.textContent = 'Profile'; n.appendChild(a); });
+  check('ambiguous gives up', await page.evaluate(() => window.__instadm.findUsername(false)) === null);
+  // No nav at all: one request to the current-user endpoint, 'pending' until it answers.
+  await page.evaluate(() => {
+    document.querySelectorAll('nav, [data-instadm-tabbar]').forEach(n => n.remove());
+    window.__calls = [];
+    window.fetch = (url, opts) => { window.__calls.push(url); return Promise.resolve({ ok: true, json: () => Promise.resolve({ user: { username: 'Fetched.Name' } }) }); };
+  });
+  check('no fetch unless allowed', await page.evaluate(() => window.__instadm.findUsername(false)) === null);
+  check('fetch pending', await page.evaluate(() => window.__instadm.findUsername(true)) === 'pending');
+  await page.waitForTimeout(100);
+  check('fetched username', await page.evaluate(() => window.__instadm.findUsername(true)) === 'fetched.name');
+  check('one request, to current_user', await page.evaluate(() => window.__calls.length === 1 && /current_user/.test(window.__calls[0])));
+  check('friend avatar never used', !(await page.evaluate(() => JSON.stringify(window.__calls))).includes('friend'));
   console.log('dismissClicks', await page.evaluate(() => window.dismissClicks), 'stats', JSON.stringify(await page.evaluate(() => window.__instadm)));
   console.log('page errors', errors.length ? errors : 'none');
   console.log(fail ? `${fail} FAILED` : 'ALL PASS');

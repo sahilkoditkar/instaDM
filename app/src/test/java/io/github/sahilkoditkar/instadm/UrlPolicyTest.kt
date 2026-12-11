@@ -146,7 +146,7 @@ class UrlPolicyTest {
         assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/My.Name_1/", null, me))
         assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/saved/", null, me))
         assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/saved/all-posts/", null, me))
-        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/accounts/edit/", null, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/accounts/edit/", null, null))
         // Without a username, or someone else's: blocked.
         assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/", null, null))
         assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/", null, me))
@@ -191,6 +191,35 @@ class UrlPolicyTest {
         assertEquals(null, UrlPolicy.normalizeUsername("explore"))
         assertEquals(null, UrlPolicy.normalizeUsername("Reels"))
         assertEquals(null, UrlPolicy.normalizeUsername("p"))
+    }
+
+    @Test
+    fun instagramSettingsOpen() {
+        for (path in listOf(
+            "/accounts/edit/", "/accounts/privacy_and_security/", "/accounts/close_friends/",
+            "/accounts/blocked_accounts/", "/accounts/who_can_see_your_content/", "/accounts/notifications/",
+            "/accounts/password/change/", "/accounts/settings/?entrypoint=profile",
+        )) assertDecision(Decision.ALLOW, "$ig$path")
+        assertDecision(Decision.ALLOW, "https://accountscenter.instagram.com/password_and_security/")
+        assertDecision(Decision.ALLOW, "https://accountscenter.instagram.com/")
+    }
+
+    @Test
+    fun theActivityFeedStaysBlocked() {
+        assertDecision(Decision.BLOCK, "$ig/accounts/activity/")
+        assertDecision(Decision.BLOCK, "$ig/accounts/activity")
+        assertDecision(Decision.BLOCK, "$ig/accounts/activity/?followRequests=1")
+        assertDecision(Decision.BLOCK, "$ig/your_activity/interactions/likes/")
+        // Lookalike hosts are still other websites.
+        assertDecision(Decision.EXTERNAL, "https://accountscenter.instagram.com.evil.example/")
+    }
+
+    @Test
+    fun logoutIsRecognised() {
+        assertEquals(true, UrlPolicy.isLogout("$ig/accounts/logout/"))
+        assertEquals(true, UrlPolicy.isLogout("$ig/accounts/logout/ajax/"))
+        assertEquals(false, UrlPolicy.isLogout("$ig/accounts/logout_other/"))
+        assertEquals(false, UrlPolicy.isLogout(UrlPolicy.INBOX))
     }
 
     @Test

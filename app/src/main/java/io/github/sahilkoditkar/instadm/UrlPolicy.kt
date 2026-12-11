@@ -8,9 +8,11 @@ import java.net.URI
  * Explore, profiles, posts) is refused. Links to other sites open in the
  * phone's browser instead of inside the app.
  *
- * Two exceptions:
- * - Your own profile and Saved, once you've told the app your username.
+ * Exceptions:
+ * - Your own profile and Saved, once the app knows your username.
  *   Everyone else's profile stays blocked.
+ * - Instagram's settings (/accounts/..., except the Activity feed) and
+ *   Accounts Center (password, security, personal details).
  * - Something shared with you in a chat (a post, a comment on it, a reel, a
  *   story), or a post on your own profile/Saved, opens when you tap it
  *   there. Only that one item: from it, every other post or profile is
@@ -41,19 +43,24 @@ object UrlPolicy {
 
     private val INSTAGRAM_HOSTS = setOf("instagram.com", "www.instagram.com", "m.instagram.com")
 
-    /** DMs, plus the pages Instagram needs for logging in and out. */
+    /** Meta's account settings (password, security, personal details): no feeds there. */
+    private const val ACCOUNTS_CENTER = "accountscenter.instagram.com"
+
+    /**
+     * DMs, logging in and out, and Instagram's settings. Everything under
+     * /accounts/ is settings or login (edit profile, privacy, blocked,
+     * close friends, notifications...), except the pages below.
+     */
     private val ALLOWED_PATH_PREFIXES = listOf(
         "/direct/",
-        "/accounts/login",
-        "/accounts/onetap",
-        "/accounts/logout",
-        "/accounts/password/reset",
-        "/accounts/two_factor",
+        "/accounts/",
         "/two_factor",
         "/challenge/",
         "/auth_platform/",
-        "/accounts/edit", // edit profile: only ever your own
     )
+
+    /** Under /accounts/ but a feed of other people's posts: stays blocked. */
+    private val BLOCKED_ACCOUNTS_PAGES = listOf("/accounts/activity")
 
     /** Instagram usernames: letters, digits, dots and underscores, up to 30. */
     private val USERNAME = Regex("^[A-Za-z0-9._]{1,30}$")
@@ -127,6 +134,7 @@ object UrlPolicy {
         if (scheme != "https" && scheme != "http") return Decision.IGNORE
         val host = uri.host?.lowercase() ?: return Decision.IGNORE
 
+        if (host == ACCOUNTS_CENTER) return Decision.ALLOW
         if (host !in INSTAGRAM_HOSTS) return Decision.EXTERNAL
 
         val path = uri.rawPath.orEmpty().ifEmpty { "/" }
@@ -134,7 +142,7 @@ object UrlPolicy {
         val normalized = if (path.endsWith("/")) path else "$path/"
         val allowed = ALLOWED_PATH_PREFIXES.any { prefix ->
             if (prefix.endsWith("/")) normalized.startsWith(prefix) else path.startsWith(prefix)
-        }
+        } && BLOCKED_ACCOUNTS_PAGES.none { normalized.startsWith("$it/") }
         if (allowed || isOwnPath(path, username)) return Decision.ALLOW
 
         // A single item, opened from a chat or your own pages (or the same
@@ -144,6 +152,12 @@ object UrlPolicy {
         val fromOk = isDirectPath(fromPath) || isOwnPath(fromPath, username) || sharedItemKey(fromPath) == item
         return if (fromOk) Decision.ALLOW else Decision.BLOCK
     }
+
+    /** The log-out page: the app forgets your username there. */
+    fun isLogout(url: String?): Boolean =
+        instagramPath(url)?.let { it == "/accounts/logout" || it.startsWith("/accounts/logout/") } == true
+
+    const val SETTINGS = "https://www.instagram.com/accounts/edit/"
 
     /** True for DM pages: where shared items may be opened from. */
     fun isDirect(url: String?): Boolean = instagramPath(url)?.let(::isDirectPath) == true

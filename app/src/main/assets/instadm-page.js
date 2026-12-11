@@ -8,6 +8,7 @@
  *    swiping up/down to the next reel does nothing.
  * 4. Small app-like polish: no grey tap flash, gentle fade when switching
  *    chats, pop-ups that ease in.
+ * 5. Finds the logged-in username for the app's Profile/Saved tabs (when asked).
  *
  * Banner detection is deliberately cautious. It only acts on text that is
  * inside an element pinned to the screen (position fixed/sticky) or a dialog,
@@ -233,9 +234,74 @@
     for (var i = 0; i < links.length; i++) {
       if (links[i].closest('[data-instadm-hidden]')) continue;
       var bar = tabBarFor(links[i]);
-      if (bar) hide(bar);
+      if (bar) { bar.setAttribute('data-instadm-tabbar', ''); hide(bar); }
     }
   }
+
+  // ---- Your username, for the app's Profile and Saved tabs ------------------
+  // Read only from the Profile button in Instagram's own navigation (the link
+  // to "/<you>/" holding your profile picture or the word Profile), never from
+  // chats, where links to other people's profiles are everywhere. If two
+  // different names turn up, give up rather than guess. The app asks for it
+  // when you tap Profile or Saved; findUsername(true) may then make one
+  // request to Instagram's own "current user" endpoint, which its website
+  // uses itself, and answers 'pending' until it's back.
+  var RESERVED = ('direct explore reels reel p tv stories accounts challenge two_factor ' +
+    'auth_platform about legal developer web api emails session oauth privacy help graphql ' +
+    'ajax static data').split(' ');
+  var USERNAME = /^[a-z0-9._]{1,30}$/;
+
+  function cleanName(u) {
+    u = (u || '').toLowerCase();
+    return USERNAME.test(u) && RESERVED.indexOf(u) < 0 ? u : null;
+  }
+
+  function usernameFromNav() {
+    var found = null;
+    var links = document.querySelectorAll(
+      'nav a[href], [role="navigation"] a[href], [data-instadm-tabbar] a[href]');
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i];
+      var m = /^\/([^\/?#]+)\/?$/.exec(a.getAttribute('href') || '');
+      var u = m && cleanName(m[1]);
+      if (!u) continue;
+      var img = a.querySelector('img[alt]');
+      var alt = img ? (img.getAttribute('alt') || '').toLowerCase() : '';
+      var label = (a.getAttribute('aria-label') || '') + ' ' + textOf(a);
+      if (alt.indexOf(u + "'s profile picture") !== 0 && !/\bprofile\b/i.test(label)) continue;
+      if (found && found !== u) return null; // two candidates: don't guess
+      found = u;
+    }
+    return found;
+  }
+
+  var fetched = null, fetching = false;
+  function fetchUsername() {
+    if (fetching || typeof fetch !== 'function') return;
+    fetching = true;
+    fetch('/api/v1/accounts/current_user/?edit=true', {
+      credentials: 'include',
+      headers: { 'X-IG-App-ID': '936619743392459', 'X-Requested-With': 'XMLHttpRequest' },
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { fetched = cleanName(j && j.user && j.user.username); })
+      .catch(function () { /* the app falls back to asking */ })
+      .then(function () { fetching = false; window.__instadm.usernameLookups++; });
+  }
+
+  window.__instadm.usernameLookups = 0;
+  window.__instadm.findUsername = function (mayFetch) {
+    var u = null;
+    try { u = usernameFromNav(); } catch (e) { /* fall through */ }
+    if (u) return u;
+    if (fetched) return fetched;
+    if (!mayFetch) return null;
+    if (!fetching && window.__instadm.usernameLookups > 0) { // already tried once
+      window.__instadm.usernameLookups = 0;
+      return null;
+    }
+    fetchUsername();
+    return 'pending';
+  };
 
   // ---- Scanning --------------------------------------------------------------
   // The first scan walks the whole page. After that only what changed is

@@ -10,7 +10,8 @@ WebView. Every page the site tries to open is checked first:
 | DMs (`/direct/...`) and login pages | Opens |
 | Instagram's home page (where login lands) | Sent to your inbox |
 | A post, reel, comment or story someone sends you, tapped in the chat | Opens (just that one item) |
-| Your own profile and Saved (after you enter your username once) | Opens; posts there open one at a time |
+| Your own profile and Saved | Opens; posts there open one at a time |
+| Instagram's settings (`/accounts/...`) and Accounts Center | Opens (except the Activity feed) |
 | Anything else on Instagram: feed, Reels, Explore, other people's profiles, the next post or story | Blocked, with a short message |
 | Other websites (links people send you) | Open in your phone's browser |
 
@@ -25,10 +26,19 @@ conversation, so it can't hide your chats.
 
 **Bottom bar:** Messages, Saved and Profile. It's a normal Android bar below the page,
 not something drawn over Instagram's site, and it only appears on the inbox, your profile
-and your Saved; it hides inside a chat and while the keyboard is open. The first time you
-tap Saved or Profile it asks for your Instagram username (stored only on the phone);
-long-press either tab to change it. Instagram's own page names (`explore`, `reels`, ...)
-are refused as usernames, so they can't be used to unlock those pages.
+and your Saved; it hides inside a chat and while the keyboard is open.
+
+Your username is detected from the account you're logged in as: it's read only from the
+Profile button in Instagram's own (hidden) navigation, never from chats, and if that
+button isn't there the app asks Instagram's own "current user" endpoint once, when you
+tap Profile or Saved. It's re-checked on each tap (so switching accounts works),
+forgotten when you log out, and stored only on the phone. Only if detection fails does
+the app ask you to type it. Instagram's own page names (`explore`, `reels`, ...) are
+never accepted as usernames, so they can't be used to unlock those pages.
+
+**Settings:** long-press Saved or Profile for a menu with *Instagram settings* (edit
+profile, privacy, blocked accounts, close friends, notifications, Accounts Center for
+password and security) and your username. Instagram's own menu on your profile works too.
 
 **Reels sent in DMs:** Instagram plays them in a viewer on top of the chat. You can watch
 the one you opened, but swiping up or down to the next reel does nothing; close it with
