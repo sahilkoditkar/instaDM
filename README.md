@@ -10,7 +10,7 @@ WebView. Every page the site tries to open is checked first:
 | DMs (`/direct/...`) and login pages | Opens |
 | Instagram's home page (where login lands) | Sent to your inbox |
 | A post, reel, comment or story someone sends you, tapped in the chat | Opens (just that one item) |
-| Your own profile and Saved | Opens; posts there open one at a time |
+| Your own profile and its tabs (Saved, Reels, Tagged, followers, following) | Opens; posts and reels there open one at a time |
 | Instagram's settings (`/accounts/...`) and Accounts Center | Opens (except the Activity feed) |
 | Anything else on Instagram: feed, Reels, Explore, other people's profiles, the next post or story | Blocked, with a short message |
 | Other websites (links people send you) | Open in your phone's browser |
@@ -24,24 +24,32 @@ blocked even if Instagram changes its buttons. The banner remover only acts on b
 pinned to the screen and never on anything containing the message box or a
 conversation, so it can't hide your chats.
 
-**Bottom bar:** Messages, Saved and Profile. It's a normal Android bar below the page,
-not something drawn over Instagram's site, and it only appears on the inbox, your profile
-and your Saved; it hides inside a chat and while the keyboard is open.
+**Bottom bar:** Messages and Profile. It's a normal Android bar below the page,
+not something drawn over Instagram's site, and it only appears on the inbox and your
+profile (including its Saved tab); it hides inside a chat and while the keyboard is open.
+Your Saved is the Saved tab on your profile, as in Instagram itself.
+
+**Saved reels:** a post or reel you tap on your profile or in your Saved opens and plays,
+whichever address Instagram uses for it (`/reel/<code>/`, `/reels/<code>/`, or the newer
+`/<owner>/reel/<code>/`). Only that one item: swiping up or down to the next reel does
+nothing, and if Instagram still moves on to another reel, the feed, Explore or someone's
+profile, the app blocks it and takes you back to your Saved.
 
 Your username is detected from the account you're logged in as: it's read only from the
 Profile button in Instagram's own (hidden) navigation, never from chats, and if that
 button isn't there the app asks Instagram's own "current user" endpoint once, when you
-tap Profile or Saved. It's re-checked on each tap (so switching accounts works),
+tap Profile. It's re-checked on each tap (so switching accounts works),
 forgotten when you log out, and stored only on the phone. Only if detection fails does
 the app ask you to type it. Instagram's own page names (`explore`, `reels`, ...) are
 never accepted as usernames, so they can't be used to unlock those pages.
 
-**Settings:** long-press Saved or Profile for a menu with *Instagram settings* (edit
+**Settings:** long-press Profile for a menu with *Instagram settings* (edit
 profile, privacy, blocked accounts, close friends, notifications, Accounts Center for
 password and security) and your username. Instagram's own menu on your profile works too.
 
 **Reels sent in DMs:** Instagram plays them in a viewer on top of the chat. You can watch
-the one you opened, but swiping up or down to the next reel does nothing; close it with
+the one you opened (the same goes for reels opened from your Saved), but swiping up or
+down to the next reel does nothing; close it with
 the X or Back. (The viewer is recognised as a video filling most of the screen, so normal
 chat scrolling, including chats with small videos in them, is untouched.)
 

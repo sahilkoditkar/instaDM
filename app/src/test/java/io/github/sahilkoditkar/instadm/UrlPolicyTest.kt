@@ -151,9 +151,55 @@ class UrlPolicyTest {
         assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/", null, null))
         assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/", null, me))
         assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/saved/", null, me))
-        // Other parts of your own profile that lead elsewhere: blocked.
-        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/followers/", null, me))
-        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/tagged/", null, me))
+        // The other tabs on your own profile open too; others' stay blocked.
+        for (sub in listOf("reels", "tagged", "followers", "following")) {
+            assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/$sub/", null, me))
+            assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/$sub/", null, me))
+        }
+        // Anything else under your name is not part of your profile.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/my.name_1/feed/", null, me))
+    }
+
+    private val saved = "$ig/my.name_1/saved/all-posts/"
+
+    @Test
+    fun savedReelsOpenWhicheverAddressInstagramUses() {
+        // Saved and profile grids link items with the owner's name in front.
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/someone/reel/C1abcDEF/", saved, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/someone/p/C1abcDEF/", saved, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/reels/C1abcDEF/", saved, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/reel/C1abcDEF/", "$ig/my.name_1/reels/", me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/my.name_1/p/C1abcDEF/", "$ig/my.name_1/", me))
+        // Instagram switching the same reel to another address, or its comments.
+        val reel = "$ig/someone/reel/C1abcDEF/"
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/reel/C1abcDEF/", reel, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/reels/C1abcDEF/", reel, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/p/C1abcDEF/comments/", reel, me))
+        // The same addresses from a chat.
+        assertFrom(Decision.ALLOW, "$ig/someone/reel/C1abcDEF/", chat)
+    }
+
+    @Test
+    fun swipingFromASavedReelToAnotherIsBlocked() {
+        val reel = "$ig/someone/reel/C1abcDEF/"
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/reels/NEXT1234/", reel, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/other/reel/NEXT1234/", reel, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/reels/NEXT1234/", "$ig/reels/C1abcDEF/", me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/", reel, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/reels/", reel, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/explore/", reel, me))
+    }
+
+    @Test
+    fun ownerStyleAddressesStayBlockedOutsideYourPages() {
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/reel/C1abcDEF/", null, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/reel/C1abcDEF/", "$ig/explore/", me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/someone/reel/C1abcDEF/", "$ig/someone/", me))
+        // Instagram's own pages are never taken for an owner's name.
+        assertEquals(null, UrlPolicy.sharedItemKey("/explore/p/C1abcDEF/"))
+        assertEquals(null, UrlPolicy.sharedItemKey("/someone/reels/"))
+        assertEquals(null, UrlPolicy.sharedItemKey("/someone/reel/"))
+        assertEquals(UrlPolicy.sharedItemKey("/reel/X1/"), UrlPolicy.sharedItemKey("/someone/p/X1/"))
     }
 
     @Test
@@ -171,7 +217,12 @@ class UrlPolicyTest {
         assertEquals(UrlPolicy.Tab.MESSAGES, UrlPolicy.tabFor("$ig/direct/inbox/general/", me))
         assertEquals(UrlPolicy.Tab.MESSAGES, UrlPolicy.tabFor("$ig/direct/requests/", me))
         assertEquals(UrlPolicy.Tab.PROFILE, UrlPolicy.tabFor("$ig/my.name_1/", me))
-        assertEquals(UrlPolicy.Tab.SAVED, UrlPolicy.tabFor("$ig/my.name_1/saved/all-posts/", me))
+        // Saved and the other tabs on your profile belong to Profile.
+        assertEquals(UrlPolicy.Tab.PROFILE, UrlPolicy.tabFor("$ig/my.name_1/saved/all-posts/", me))
+        assertEquals(UrlPolicy.Tab.PROFILE, UrlPolicy.tabFor("$ig/my.name_1/reels/", me))
+        assertEquals(true, UrlPolicy.isProfileHome("$ig/my.name_1/", me))
+        assertEquals(false, UrlPolicy.isProfileHome("$ig/my.name_1/saved/", me))
+        assertEquals(false, UrlPolicy.isProfileHome("$ig/my.name_1/", null))
         // Hidden inside a chat, on a post, on login, and on others' pages.
         assertEquals(null, UrlPolicy.tabFor(chat, me))
         assertEquals(null, UrlPolicy.tabFor("$ig/p/C1abcDEF/", me))

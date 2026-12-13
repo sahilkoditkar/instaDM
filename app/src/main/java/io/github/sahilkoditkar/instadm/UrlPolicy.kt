@@ -9,8 +9,9 @@ import java.net.URI
  * phone's browser instead of inside the app.
  *
  * Exceptions:
- * - Your own profile and Saved, once the app knows your username.
- *   Everyone else's profile stays blocked.
+ * - Your own profile and its tabs (Saved, Reels, Tagged, followers and
+ *   following lists), once the app knows your username. Everyone else's
+ *   profile stays blocked.
  * - Instagram's settings (/accounts/..., except the Activity feed) and
  *   Accounts Center (password, security, personal details).
  * - Something shared with you in a chat (a post, a comment on it, a reel, a
@@ -79,10 +80,17 @@ object UrlPolicy {
     }
 
     fun profileUrl(username: String) = "https://www.instagram.com/$username/"
-    fun savedUrl(username: String) = "https://www.instagram.com/$username/saved/"
+
+    /**
+     * Parts of your own profile that open: the tabs on it and the lists of
+     * who you follow. Anything they link to (another profile, a feed) is
+     * still checked on its own and stays blocked; a single post or reel
+     * opens one at a time (see [decide]).
+     */
+    private val OWN_SUBPAGES = setOf("saved", "reels", "tagged", "followers", "following")
 
     /** The app's bottom-bar tabs. */
-    enum class Tab { MESSAGES, SAVED, PROFILE }
+    enum class Tab { MESSAGES, PROFILE }
 
     /**
      * Which bottom-bar tab a page belongs to, or null where the bar should be
@@ -93,23 +101,24 @@ object UrlPolicy {
         val seg = segments(path)
         // The chat list and its tabs (Primary, General, Requests); not a chat itself.
         if (seg.size >= 2 && seg[0] == "direct" && (seg[1] == "inbox" || seg[1] == "requests")) return Tab.MESSAGES
-        if (username == null || seg.isEmpty() || !seg[0].equals(username, ignoreCase = true)) return null
-        return when {
-            seg.size == 1 -> Tab.PROFILE
-            seg[1] == "saved" -> Tab.SAVED
-            else -> null
-        }
+        return if (isOwnPath(path, username)) Tab.PROFILE else null
     }
 
-    /** Your own profile or Saved pages. */
+    /** True on your profile's main page itself (not Saved or another tab on it). */
+    fun isProfileHome(url: String?, username: String?): Boolean {
+        val seg = segments(instagramPath(url) ?: return false)
+        return username != null && seg.size == 1 && seg[0].equals(username, ignoreCase = true)
+    }
+
+    /** Your own profile, or Saved and the other parts of it in [OWN_SUBPAGES]. */
     private fun isOwnPath(path: String, username: String?): Boolean {
         if (username == null) return false
         val seg = segments(path)
         if (seg.isEmpty() || !seg[0].equals(username, ignoreCase = true)) return false
-        return seg.size == 1 || seg[1] == "saved"
+        return seg.size == 1 || seg[1] in OWN_SUBPAGES
     }
 
-    /** Pages it's safe to return to after a refusal: chats, your profile, your Saved. */
+    /** Pages it's safe to return to after a refusal: chats, your profile and its tabs. */
     fun isSafeReturn(url: String?, username: String?): Boolean {
         val path = instagramPath(url) ?: return false
         return isDirectPath(path) || isOwnPath(path, username)
@@ -173,18 +182,28 @@ object UrlPolicy {
         return uri.rawPath.orEmpty().ifEmpty { "/" }
     }
 
+    /** Item types whose second segment is the item's code: /p/<code>/, /reel/<code>/, ... */
+    private val POST_TYPES = setOf("p", "reel", "tv")
+
     /**
-     * Identifies a single shareable item, so "the same item" can be recognised:
-     * /p/<id>/... -> "p/<id>", /reel/<id>/ -> "reel/<id>",
+     * Identifies a single shareable item, so "the same item" can be recognised.
+     * A post or reel is the same item whichever address shows it:
+     * /p/<code>/, /reel/<code>/, /reels/<code>/, /tv/<code>/ and the newer
+     * /<owner>/p/<code>/ and /<owner>/reel/<code>/ (how Instagram links posts
+     * on profile and Saved grids) all give "post/<code>".
      * /stories/<user>/<id>/ -> "stories/<user>/<id>". Null for anything that
-     * isn't one specific item (feeds, the Reels tab, profiles).
+     * isn't one specific item (feeds, the Reels tab, profiles, a profile's
+     * Reels tab).
      */
     internal fun sharedItemKey(path: String): String? {
-        val seg = path.split('/').filter { it.isNotEmpty() }
+        var seg = path.split('/').filter { it.isNotEmpty() }
+        // /<owner>/p/<code>/...: drop the owner. Only a real username, never
+        // one of Instagram's own pages (so /explore/p/... is not an item).
+        if (seg.size >= 3 && seg[1] in POST_TYPES && normalizeUsername(seg[0]) != null) seg = seg.drop(1)
         if (seg.size < 2) return null
         return when (seg[0]) {
-            "p", "reel", "tv" -> "${seg[0]}/${seg[1]}"
-            "reels" -> if (seg[1] == "audio") null else "reel/${seg[1]}"
+            in POST_TYPES -> "post/${seg[1]}"
+            "reels" -> if (seg[1] == "audio") null else "post/${seg[1]}"
             "stories" -> when {
                 seg.size >= 3 && seg[1] == "highlights" -> "stories/highlights/${seg[2]}"
                 seg.size >= 3 && seg[2].all(Char::isDigit) -> "stories/${seg[1]}/${seg[2]}"

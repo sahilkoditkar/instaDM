@@ -42,18 +42,18 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 
 /**
- * A WebView that only ever shows Instagram's DMs (plus, once you've told it
- * your username, your own profile and Saved). [UrlPolicy] decides every
+ * A WebView that only ever shows Instagram's DMs (plus, once it knows your
+ * username, your own profile, including its Saved tab). [UrlPolicy] decides every
  * navigation; this class just enforces it at each point WebView exposes:
  * - link taps and server redirects  -> shouldOverrideUrlLoading
  * - in-page (single-page-app) route changes, which don't trigger a load
  *                                   -> doUpdateVisitedHistory
  * - anything that still starts loading -> onPageStarted (last line of defence)
  *
- * Below the page sits a small native tab bar (Messages, Saved, Profile). It
- * is part of the app's layout, not drawn over the website, and is shown only
- * on the inbox, your profile and your Saved: never inside a chat or while
- * the keyboard is open.
+ * Below the page sits a small native tab bar (Messages, Profile). It is part
+ * of the app's layout, not drawn over the website, and is shown only on the
+ * inbox and your profile (Saved included, which you reach from Instagram's
+ * own tab on your profile): never inside a chat or while the keyboard is open.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var returnUrl: String? = null
 
     /**
-     * Your Instagram username: unlocks your own profile and Saved. Detected
+     * Your Instagram username: unlocks your own profile. Detected
      * from the logged-in account (see instadm-page.js), or typed in if that
      * fails; forgotten when you log out.
      */
@@ -189,7 +189,6 @@ class MainActivity : AppCompatActivity() {
         }.resourceId
         listOf(
             Triple(UrlPolicy.Tab.MESSAGES, R.drawable.ic_tab_messages, R.string.tab_messages),
-            Triple(UrlPolicy.Tab.SAVED, R.drawable.ic_tab_saved, R.string.tab_saved),
             Triple(UrlPolicy.Tab.PROFILE, R.drawable.ic_tab_profile, R.string.tab_profile),
         ).forEach { (tab, icon, label) ->
             val item = LinearLayout(this).apply {
@@ -251,16 +250,20 @@ class MainActivity : AppCompatActivity() {
         // back to the saved name, and ask only if there's neither.
         findUsername(mayFetch = true) { u ->
             if (u == null) askUsername(then = tab)
-            else goTo(tab, if (tab == UrlPolicy.Tab.SAVED) "/$u/saved/" else "/$u/")
+            else goTo(tab, "/$u/")
         }
     }
 
     private fun goTo(tab: UrlPolicy.Tab, path: String) {
         val url = "https://www.instagram.com$path"
-        if (UrlPolicy.tabFor(currentUrl, username) == tab) return
+        // Already there. (From Saved or another tab on your profile, Profile
+        // still takes you back to the profile itself.)
+        val here = if (tab == UrlPolicy.Tab.PROFILE) UrlPolicy.isProfileHome(currentUrl, username)
+        else UrlPolicy.tabFor(currentUrl, username) == tab
+        if (here) return
         // Instagram keeps its own (hidden) links to the inbox and your
         // profile in the page; clicking one switches instantly without
-        // reloading the site. If there isn't one (Saved), load the page.
+        // reloading the site. If there isn't one, load the page.
         // `path` is built from a validated username, so it is safe to embed.
         if (currentUrl != null) {
             webView.evaluateJavascript(
@@ -298,7 +301,7 @@ class MainActivity : AppCompatActivity() {
         updateBar()
     }
 
-    /** Long-press on Saved or Profile: Instagram's settings, or fix the username. */
+    /** Long-press on Profile: Instagram's settings, or fix the username. */
     private fun showMenu() {
         val name = username?.let { getString(R.string.menu_username, it) }
             ?: getString(R.string.menu_username_unset)
@@ -338,7 +341,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 saveUsername(u)
                 dialog.dismiss()
-                then?.let { goTo(it, if (it == UrlPolicy.Tab.SAVED) "/$u/saved/" else "/$u/") }
+                then?.let { goTo(it, "/$u/") }
             }
         }
         dialog.show()

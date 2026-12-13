@@ -8,7 +8,7 @@
  *    swiping up/down to the next reel does nothing.
  * 4. Small app-like polish: no grey tap flash, gentle fade when switching
  *    chats, pop-ups that ease in.
- * 5. Finds the logged-in username for the app's Profile/Saved tabs (when asked).
+ * 5. Finds the logged-in username for the app's Profile tab (when asked).
  *
  * Banner detection is deliberately cautious. It only acts on text that is
  * inside an element pinned to the screen (position fixed/sticky) or a dialog,
@@ -238,12 +238,12 @@
     }
   }
 
-  // ---- Your username, for the app's Profile and Saved tabs ------------------
+  // ---- Your username, for the app's Profile tab ----------------------------
   // Read only from the Profile button in Instagram's own navigation (the link
   // to "/<you>/" holding your profile picture or the word Profile), never from
   // chats, where links to other people's profiles are everywhere. If two
   // different names turn up, give up rather than guess. The app asks for it
-  // when you tap Profile or Saved; findUsername(true) may then make one
+  // when you tap Profile; findUsername(true) may then make one
   // request to Instagram's own "current user" endpoint, which its website
   // uses itself, and answers 'pending' until it's back.
   var RESERVED = ('direct explore reels reel p tv stories accounts challenge two_factor ' +

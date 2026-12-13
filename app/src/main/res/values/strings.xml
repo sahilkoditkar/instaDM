@@ -5,10 +5,9 @@
     <string name="no_browser">No browser found to open that link.</string>
     <string name="redirect_loop">Instagram keeps redirecting away from DMs. Reopen the app to try again.</string>
     <string name="tab_messages">Messages</string>
-    <string name="tab_saved">Saved</string>
     <string name="tab_profile">Profile</string>
     <string name="username_title">Your Instagram username</string>
-    <string name="username_message">InstaDM couldn\'t see which account you\'re logged in as. Type your username once to open your profile and Saved. Everyone else\'s profile stays blocked.</string>
+    <string name="username_message">InstaDM couldn\'t see which account you\'re logged in as. Type your username once to open your profile. Everyone else\'s profile stays blocked.</string>
     <string name="menu_settings">Instagram settings</string>
     <string name="menu_username">Username: @%1$s (change)</string>
     <string name="menu_username_unset">Set your username</string>
