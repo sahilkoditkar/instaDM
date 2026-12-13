@@ -92,6 +92,11 @@ keyPassword=...
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
+Every push also builds a debug APK on GitHub (the *Build APK* workflow in
+[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)). Open the run
+under the repository's **Actions** tab and download **instadm-debug-apk** from its
+Artifacts.
+
 ### Testing the page script
 
 [`tools/page-script-test`](tools/page-script-test) loads a mock page with banners,
