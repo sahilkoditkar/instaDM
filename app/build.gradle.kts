@@ -59,4 +59,6 @@ dependencies {
     implementation("androidx.webkit:webkit:1.8.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's built-in org.json is a stub in local unit tests; use the real one.
+    testImplementation("org.json:json:20240303")
 }

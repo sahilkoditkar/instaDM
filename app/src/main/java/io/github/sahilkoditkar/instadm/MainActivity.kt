@@ -28,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.Button
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -39,6 +40,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.github.sahilkoditkar.instadm.insights.CheckLimits
+import io.github.sahilkoditkar.instadm.insights.FollowCheck
+import io.github.sahilkoditkar.instadm.insights.FollowInsights
+import io.github.sahilkoditkar.instadm.insights.InsightsPanel
+import io.github.sahilkoditkar.instadm.insights.Snapshot
+import java.io.File
 import org.json.JSONArray
 
 /**
@@ -50,16 +57,26 @@ import org.json.JSONArray
  *                                   -> doUpdateVisitedHistory
  * - anything that still starts loading -> onPageStarted (last line of defence)
  *
- * Below the page sits a small native tab bar (Messages, Profile). It is part
- * of the app's layout, not drawn over the website, and is shown only on the
- * inbox and your profile (Saved included, which you reach from Instagram's
- * own tab on your profile): never inside a chat or while the keyboard is open.
+ * Below the page sits a small native tab bar (Messages, Insights, Profile).
+ * It is part of the app's layout, not drawn over the website, and is shown
+ * only on the inbox, your profile (Saved included, which you reach from
+ * Instagram's own tab on your profile) and the Insights screen: never inside
+ * a chat or while the keyboard is open. Insights is a native screen over the
+ * page; see the insights package.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var root: LinearLayout
     private lateinit var barBox: LinearLayout
+    private lateinit var insightsPanel: InsightsPanel
+    private lateinit var progressStrip: LinearLayout
+    private lateinit var progressText: TextView
+
+    /** The follower check running now, if any (see [startCheck]). */
+    private var check: FollowCheck? = null
+    private var checkUser: String? = null
+    private var checkCounted = false
     private val tabViews = mutableMapOf<UrlPolicy.Tab, Pair<ImageView, TextView>>()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
@@ -105,10 +122,20 @@ class MainActivity : AppCompatActivity() {
 
         webView = createWebView()
         barBox = createBar()
+        insightsPanel = InsightsPanel(this, onCheck = ::confirmCheck).apply { visibility = View.GONE }
+        progressStrip = createProgressStrip()
+        val content = FrameLayout(this).apply {
+            addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(insightsPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
-            addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(
+                progressStrip,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(
                 barBox,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -132,6 +159,8 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    check != null -> check?.stop()
+                    insightsPanel.visibility == View.VISIBLE -> hideInsights()
                     webView.canGoBack() -> webView.goBack()
                     // Nothing to go back to, but not on the inbox (e.g. after
                     // being bounced back to a chat): go to the inbox first.
@@ -189,6 +218,7 @@ class MainActivity : AppCompatActivity() {
         }.resourceId
         listOf(
             Triple(UrlPolicy.Tab.MESSAGES, R.drawable.ic_tab_messages, R.string.tab_messages),
+            Triple(UrlPolicy.Tab.INSIGHTS, R.drawable.ic_tab_insights, R.string.tab_insights),
             Triple(UrlPolicy.Tab.PROFILE, R.drawable.ic_tab_profile, R.string.tab_profile),
         ).forEach { (tab, icon, label) ->
             val item = LinearLayout(this).apply {
@@ -197,7 +227,7 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(ripple)
                 contentDescription = getString(label)
                 setOnClickListener { openTab(tab) }
-                if (tab != UrlPolicy.Tab.MESSAGES) {
+                if (tab == UrlPolicy.Tab.PROFILE) {
                     setOnLongClickListener { showMenu(); true }
                 }
             }
@@ -223,8 +253,10 @@ class MainActivity : AppCompatActivity() {
     /** Shows or hides the bar for the current page and keyboard, and highlights the current tab. */
     private fun updateBar() {
         if (!::root.isInitialized) return
-        val tab = UrlPolicy.tabFor(currentUrl, username)
-        val show = tab != null && !imeVisible
+        val insightsOpen = insightsPanel.visibility == View.VISIBLE
+        val tab = if (insightsOpen) UrlPolicy.Tab.INSIGHTS else UrlPolicy.tabFor(currentUrl, username)
+        // Hidden while a check runs, so a tap can't wander off the list mid-read.
+        val show = tab != null && !imeVisible && check == null
         barBox.visibility = if (show) View.VISIBLE else View.GONE
         barBox.updatePadding(bottom = navInset)
         root.updatePadding(
@@ -245,6 +277,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openTab(tab: UrlPolicy.Tab) {
+        if (tab == UrlPolicy.Tab.INSIGHTS) return showInsights()
+        val fromInsights = insightsPanel.visibility == View.VISIBLE
+        hideInsights()
+        if (fromInsights && UrlPolicy.tabFor(currentUrl, username) == tab) return
         if (tab == UrlPolicy.Tab.MESSAGES) return goTo(tab, "/direct/inbox/")
         // Check who's logged in each time (accounts can be switched); fall
         // back to the saved name, and ask only if there's neither.
@@ -296,6 +332,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveUsername(u: String?) {
+        if (u == null) {
+            check?.stop()
+            // Logged out: forget the lists read for that account too.
+            File(filesDir, "insights").deleteRecursively()
+        }
         username = u
         prefs().edit { if (u == null) remove(KEY_USERNAME) else putString(KEY_USERNAME, u) }
         updateBar()
@@ -346,6 +387,163 @@ class MainActivity : AppCompatActivity() {
         }
         dialog.show()
     }
+
+    // ---- Insights -----------------------------------------------------------
+
+    private fun createProgressStrip(): LinearLayout {
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(8), dp(6))
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bar_divider))
+            visibility = View.GONE
+        }
+        progressText = TextView(this).apply {
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.bar_fg))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+        strip.addView(progressText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        strip.addView(
+            Button(this).apply {
+                setText(R.string.insights_stop)
+                isAllCaps = false
+                setOnClickListener { check?.stop() }
+            },
+        )
+        return strip
+    }
+
+    private fun showInsights(notice: String? = null) {
+        if (check != null) return
+        renderInsights(notice)
+        insightsPanel.visibility = View.VISIBLE
+        insightsPanel.scrollTo(0, 0)
+        updateBar()
+    }
+
+    private fun hideInsights() {
+        insightsPanel.visibility = View.GONE
+        updateBar()
+    }
+
+    /** Shows the saved results for the account you're logged in as, and whether Check now may run. */
+    private fun renderInsights(notice: String?) {
+        val now = System.currentTimeMillis()
+        val u = username
+        val current = u?.let { Snapshot.fromJson(readFile(insightsFile(it, "current"))) }
+        val previous = u?.let { Snapshot.fromJson(readFile(insightsFile(it, "previous"))) }
+        val verdict = CheckLimits.canStart(now, prefLong(KEY_CHECK_AT), prefLong(KEY_LIMITED_AT))
+        val wait = when (verdict) {
+            is CheckLimits.Verdict.TooSoon -> getString(R.string.insights_too_soon, relative(verdict.nextAt))
+            is CheckLimits.Verdict.PausedAfterLimit -> getString(R.string.insights_paused, relative(verdict.until))
+            CheckLimits.Verdict.Ok -> null
+        }
+        insightsPanel.render(
+            insights = current?.let { FollowInsights.from(it, previous) },
+            checkedAt = current?.checkedAt,
+            notice = listOfNotNull(notice, wait).joinToString("\n\n").ifEmpty { null },
+            canCheck = verdict == CheckLimits.Verdict.Ok,
+        )
+    }
+
+    private fun confirmCheck() {
+        // Checked again here, so the limits hold whatever the screen showed.
+        if (CheckLimits.canStart(System.currentTimeMillis(), prefLong(KEY_CHECK_AT), prefLong(KEY_LIMITED_AT))
+            != CheckLimits.Verdict.Ok
+        ) return renderInsights(null)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.insights_confirm_title)
+            .setMessage(R.string.insights_confirm_message)
+            .setPositiveButton(R.string.insights_start) { _, _ ->
+                findUsername(mayFetch = true) { u ->
+                    if (u == null) askUsername(then = null) else startCheck(u)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun startCheck(u: String) {
+        if (check != null) return
+        checkUser = u
+        checkCounted = false
+        val run = FollowCheck(checkHost, u)
+        check = run
+        hideInsights()
+        progressStrip.visibility = View.VISIBLE
+        updateBar()
+        run.start()
+    }
+
+    private val checkHost = object : FollowCheck.Host {
+        override fun evaluate(js: String, result: (String?) -> Unit) = webView.evaluateJavascript(js) { result(it) }
+
+        override fun open(path: String) {
+            // Like a tap on Instagram's own link when it's on the page; else load it.
+            // `path` is built from a validated username, so it is safe to embed.
+            webView.evaluateJavascript(
+                "(function(){var a=document.querySelector('a[href=\"$path\"]');" +
+                    "if(a){a.click();return true}return false})()",
+            ) { clicked -> if (clicked != "true") webView.loadUrl("https://www.instagram.com$path") }
+        }
+
+        override fun currentPath(): String? = currentUrl?.let { Uri.parse(it).path }
+
+        override fun onProgress(step: FollowCheck.Step, count: Int, target: Int) {
+            if (step != FollowCheck.Step.OPENING_PROFILE && !checkCounted) {
+                // A check counts toward the once-a-day limit from the moment it
+                // starts reading, whether or not it finishes.
+                checkCounted = true
+                prefs().edit { putLong(KEY_CHECK_AT, System.currentTimeMillis()) }
+            }
+            progressText.text = when (step) {
+                FollowCheck.Step.OPENING_PROFILE -> getString(R.string.insights_progress_profile)
+                else -> {
+                    val list = getString(
+                        if (step == FollowCheck.Step.FOLLOWERS) R.string.insights_followers else R.string.insights_following,
+                    )
+                    if (target > 0) getString(R.string.insights_progress_list, list, count, target)
+                    else getString(R.string.insights_progress_list_unknown, list, count)
+                }
+            }
+        }
+
+        override fun onFinished(outcome: FollowCheck.Outcome) {
+            val u = checkUser
+            check = null
+            checkUser = null
+            progressStrip.visibility = View.GONE
+            val notice = when (outcome) {
+                is FollowCheck.Outcome.Done -> {
+                    if (u != null) {
+                        insightsFile(u, "current").takeIf { it.exists() }?.renameTo(insightsFile(u, "previous"))
+                        insightsFile(u, "current").writeText(outcome.snapshot.toJson())
+                    }
+                    null
+                }
+                is FollowCheck.Outcome.TooBig ->
+                    if (outcome.followers < 0 || outcome.following < 0) getString(R.string.insights_no_counts)
+                    else getString(R.string.insights_too_big, outcome.followers, outcome.following)
+                FollowCheck.Outcome.Limited -> {
+                    prefs().edit { putLong(KEY_LIMITED_AT, System.currentTimeMillis()) }
+                    getString(R.string.insights_limited)
+                }
+                FollowCheck.Outcome.Cancelled -> getString(R.string.insights_cancelled)
+                is FollowCheck.Outcome.Failed -> getString(R.string.insights_failed)
+            }
+            if (!isFinishing && !isDestroyed) showInsights(notice) else updateBar()
+        }
+    }
+
+    /** Results live in the app's private storage, one file pair per account. */
+    private fun insightsFile(user: String, which: String) = File(File(filesDir, "insights").apply { mkdirs() }, "$user-$which.json")
+
+    private fun readFile(f: File): String? = try { if (f.exists()) f.readText() else null } catch (_: Exception) { null }
+
+    private fun prefLong(key: String): Long? = prefs().getLong(key, 0L).takeIf { it > 0 }
+
+    private fun relative(at: Long): CharSequence =
+        android.text.format.DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS)
 
     private val refreshUsername = Runnable { findUsername(mayFetch = false) {} }
 
@@ -515,6 +713,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        check?.stop() // a check only runs while you can see it
         CookieManager.getInstance().flush() // keep you logged in
     }
 
@@ -531,5 +730,7 @@ class MainActivity : AppCompatActivity() {
         const val BOUNCE_WINDOW_MS = 10_000L
         const val PREFS = "instadm"
         const val KEY_USERNAME = "username"
+        const val KEY_CHECK_AT = "insights_check_at"
+        const val KEY_LIMITED_AT = "insights_limited_at"
     }
 }

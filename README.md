@@ -24,10 +24,34 @@ blocked even if Instagram changes its buttons. The banner remover only acts on b
 pinned to the screen and never on anything containing the message box or a
 conversation, so it can't hide your chats.
 
-**Bottom bar:** Messages and Profile. It's a normal Android bar below the page,
-not something drawn over Instagram's site, and it only appears on the inbox and your
-profile (including its Saved tab); it hides inside a chat and while the keyboard is open.
+**Bottom bar:** Messages, Insights and Profile. It's a normal Android bar below the page,
+not something drawn over Instagram's site, and it only appears on the inbox, your
+profile (including its Saved tab) and Insights; it hides inside a chat and while the keyboard is open.
 Your Saved is the Saved tab on your profile, as in Instagram itself.
+
+**Insights (proof of concept):** who doesn't follow you back, who you don't follow back,
+mutuals, and, from your second full check on, who stopped following you in between.
+Tap *Check now* and the app does what you'd do by hand: it opens your own followers
+list, then your following list, on Instagram's website, and scrolls each slowly while
+reading the usernames on screen. You watch it happen and can tap *Stop* at any time.
+It makes no requests of its own (only Instagram's page loads the list as it scrolls),
+never logs in anywhere else, and keeps the results on the phone (they're deleted when
+you log out). To stay well inside what a person does by hand, these limits are built in
+and can't be changed in the app:
+
+| Limit | Value |
+|---|---|
+| How often | One check a day |
+| List size | Up to 1,000 followers and 1,000 following; bigger lists aren't read at all |
+| Pace | One scroll every 2 to 4 seconds, a 10-second rest every 20 scrolls |
+| Length | At most 200 scrolls per list |
+| If Instagram says "try again later" | Stops at once; no checks for a week |
+| Leaving the app or the list | Stops; nothing is saved |
+
+The names are plain text you can copy; tapping them doesn't open profiles (other
+people's profiles stay blocked). The code is in the
+[`insights`](app/src/main/java/io/github/sahilkoditkar/instadm/insights) package and the
+"Insights" part of [`instadm-page.js`](app/src/main/assets/instadm-page.js).
 
 **Saved reels:** a post or reel you tap on your profile or in your Saved opens and plays,
 whichever address Instagram uses for it (`/reel/<code>/`, `/reels/<code>/`, or the newer
@@ -103,6 +127,17 @@ locked:
 ```bash
 node tools/page-script-test/run.js
 node tools/page-script-test/reel-test.js
+```
+
+`insights-collect-test.js` runs the Insights list reader against a mock followers page
+that loads more rows as it scrolls (in jsdom, so no browser download is needed) and checks
+that it reads the whole list, skips "Suggested for you", never goes past its caps or pace,
+makes no requests of its own, and stops on Stop, on leaving the page and on a "try again
+later" message:
+
+```bash
+npm i jsdom
+node tools/page-script-test/insights-collect-test.js
 ```
 
 ### Performance profile

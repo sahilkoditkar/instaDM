@@ -89,8 +89,11 @@ object UrlPolicy {
      */
     private val OWN_SUBPAGES = setOf("saved", "reels", "tagged", "followers", "following")
 
-    /** The app's bottom-bar tabs. */
-    enum class Tab { MESSAGES, PROFILE }
+    /**
+     * The app's bottom-bar tabs. Insights is a native screen, not a page, so
+     * [tabFor] never returns it.
+     */
+    enum class Tab { MESSAGES, INSIGHTS, PROFILE }
 
     /**
      * Which bottom-bar tab a page belongs to, or null where the bar should be
