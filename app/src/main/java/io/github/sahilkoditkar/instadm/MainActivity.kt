@@ -643,7 +643,10 @@ class MainActivity : AppCompatActivity() {
             return when (decide(request.url.toString())) {
                 UrlPolicy.Decision.ALLOW -> false
                 UrlPolicy.Decision.TO_INBOX -> { view.loadUrl(UrlPolicy.INBOX); true }
-                UrlPolicy.Decision.BLOCK -> { showBlocked(); true }
+                UrlPolicy.Decision.BLOCK -> {
+                    if (storyLoopEnded(request.url.toString())) bounceBack(view) else showBlocked()
+                    true
+                }
                 UrlPolicy.Decision.EXTERNAL -> { openInBrowser(request.url); true }
                 UrlPolicy.Decision.IGNORE -> true
             }
@@ -665,7 +668,7 @@ class MainActivity : AppCompatActivity() {
                         handler.postDelayed(refreshUsername, 1_500)
                     }
                 }
-                UrlPolicy.Decision.BLOCK -> { showBlocked(); bounceBack(view) }
+                UrlPolicy.Decision.BLOCK -> { if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
                 UrlPolicy.Decision.TO_INBOX, UrlPolicy.Decision.EXTERNAL,
                 UrlPolicy.Decision.IGNORE -> if (url != "about:blank") bounce(view, UrlPolicy.INBOX)
             }
@@ -674,7 +677,7 @@ class MainActivity : AppCompatActivity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             when (decide(url)) {
                 UrlPolicy.Decision.ALLOW -> if (UrlPolicy.isLogout(url)) saveUsername(null)
-                UrlPolicy.Decision.BLOCK -> { view.stopLoading(); showBlocked(); bounceBack(view) }
+                UrlPolicy.Decision.BLOCK -> { view.stopLoading(); if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
                 else -> if (url != "about:blank") { view.stopLoading(); bounce(view, UrlPolicy.INBOX) }
             }
         }
@@ -748,6 +751,13 @@ class MainActivity : AppCompatActivity() {
         clearHistoryWhenLoaded = true
         view.loadUrl(target)
     }
+
+    /**
+     * Someone's stories ran out and Instagram moved on to the next person's:
+     * that's the endless loop, so go back where you came from (the chat or
+     * your followers list), quietly. It's the expected end, not a mistake.
+     */
+    private fun storyLoopEnded(url: String?) = UrlPolicy.isStory(url) && UrlPolicy.isStory(currentUrl)
 
     private fun showBlocked() {
         val now = System.currentTimeMillis()

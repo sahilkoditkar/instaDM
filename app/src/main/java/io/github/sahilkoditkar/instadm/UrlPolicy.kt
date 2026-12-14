@@ -185,6 +185,11 @@ object UrlPolicy {
         return uri.rawPath.orEmpty().ifEmpty { "/" }
     }
 
+    private val STORY_USER = Regex("[A-Za-z0-9._]{1,30}")
+
+    /** A story page (someone's stories or a highlight). */
+    fun isStory(url: String?): Boolean = instagramPath(url)?.let { sharedItemKey(it)?.startsWith("stories/") } == true
+
     /** Item types whose second segment is the item's code: /p/<code>/, /reel/<code>/, ... */
     private val POST_TYPES = setOf("p", "reel", "tv")
 
@@ -194,7 +199,11 @@ object UrlPolicy {
      * /p/<code>/, /reel/<code>/, /reels/<code>/, /tv/<code>/ and the newer
      * /<owner>/p/<code>/ and /<owner>/reel/<code>/ (how Instagram links posts
      * on profile and Saved grids) all give "post/<code>".
-     * /stories/<user>/<id>/ -> "stories/<user>/<id>". Null for anything that
+     * All of one person's current stories are one item: /stories/<user>/ and
+     * /stories/<user>/<id>/ -> "stories/<user>", so you can tap through
+     * everything they posted, but not on into the next person's (the
+     * endless "everyone's stories" loop). A highlight is its own item.
+     * Null for anything that
      * isn't one specific item (feeds, the Reels tab, profiles, a profile's
      * Reels tab).
      */
@@ -209,7 +218,9 @@ object UrlPolicy {
             "reels" -> if (seg[1] == "audio") null else "post/${seg[1]}"
             "stories" -> when {
                 seg.size >= 3 && seg[1] == "highlights" -> "stories/highlights/${seg[2]}"
-                seg.size >= 3 && seg[2].all(Char::isDigit) -> "stories/${seg[1]}/${seg[2]}"
+                seg[1] == "highlights" -> null
+                STORY_USER.matches(seg[1]) && (seg.size == 2 || seg[2].all(Char::isDigit)) ->
+                    "stories/${seg[1].lowercase()}"
                 else -> null
             }
             else -> null

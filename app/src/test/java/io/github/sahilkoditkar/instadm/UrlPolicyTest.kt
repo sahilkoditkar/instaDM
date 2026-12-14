@@ -103,13 +103,40 @@ class UrlPolicyTest {
     @Test
     fun nothingElseOpensFromASharedItem() {
         val post = "https://www.instagram.com/p/C1abcDEF/"
-        // "More posts" under it, the author's profile, the next story, the Reels tab.
+        // "More posts" under it, the author's profile, the next person's story, the Reels tab.
         assertFrom(Decision.BLOCK, "https://www.instagram.com/p/OTHER123/", post)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/", post)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/reel/OTHER123/", post)
         val story = "https://www.instagram.com/stories/someone/3500000000000000000/"
-        assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/someone/3500000000000000001/", story)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/other/3500000000000000002/", story)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/other/", story)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/", story)
+    }
+
+    @Test
+    fun allOfOnePersonsStoriesOpenButNotTheNextPersons() {
+        val chat = "https://www.instagram.com/direct/t/1234567890/"
+        val list = "https://www.instagram.com/my.name_1/following/"
+        val a1 = "https://www.instagram.com/stories/Some.One/3500000000000000000/"
+        val a2 = "https://www.instagram.com/stories/some.one/3500000000000000001/"
+        // From a chat, or your own followers/following list (also after searching it).
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("https://www.instagram.com/stories/some.one/", chat, null))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(a1, chat, null))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(a1, list, "my.name_1"))
+        // Their next story: same person.
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(a2, a1, null))
+        // Then Instagram moves on to someone else: that's the loop.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("https://www.instagram.com/stories/next.person/3500000000000000002/", a2, null))
+        // Not from anywhere else, and never the stories tray or a stranger's from a post.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(a1, null, null))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("https://www.instagram.com/stories/", chat, null))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(a1, "https://www.instagram.com/p/C1abcDEF/", null))
+        // Highlights stay one at a time.
+        val h = "https://www.instagram.com/stories/highlights/17800000000000000/"
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(h, chat, null))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("https://www.instagram.com/stories/highlights/17800000000000001/", h, null))
+        assertEquals(true, UrlPolicy.isStory(a1))
+        assertEquals(false, UrlPolicy.isStory(chat))
     }
 
     @Test
@@ -118,7 +145,6 @@ class UrlPolicyTest {
         assertFrom(Decision.BLOCK, "https://www.instagram.com/reels/audio/123/", chat)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/explore/", chat)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/", chat)
-        assertFrom(Decision.BLOCK, "https://www.instagram.com/stories/someone/", chat)
         assertFrom(Decision.TO_INBOX, "https://www.instagram.com/", chat)
     }
 

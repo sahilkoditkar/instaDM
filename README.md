@@ -87,6 +87,11 @@ never accepted as usernames, so they can't be used to unlock those pages.
 profile, privacy, blocked accounts, close friends, notifications, Accounts Center for
 password and security) and your username. Instagram's own menu on your profile works too.
 
+**Stories:** tap someone's story ring in a chat, or on your own followers or following list
+(searching it works too), and you can watch all of that person's current stories. When
+Instagram moves on to the next person's (the endless loop), you're taken back to the chat
+or list you came from. Highlights open one at a time.
+
 **2× speed:** hold the left or right side of a full-screen reel to play it at double speed,
 as in Instagram's app; let go to return to normal. A tap still does what Instagram does.
 
