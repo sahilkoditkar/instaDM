@@ -14,6 +14,7 @@
  *    Also notes, passively, your inbox's chat names and times, your posts'
  *    dates, likes and likers, for the app's Insights screen.
  * 7. Hold the left or right side of a full-screen reel to play it at 2x.
+ * 8. Back closes a reel viewer or pop-up before leaving the page under it.
  *
  * Banner detection is deliberately cautious. It only acts on text that is
  * inside an element pinned to the screen (position fixed/sticky) or a dialog,
@@ -651,6 +652,60 @@
       collect.names = [];
       return names;
     },
+  };
+
+  // ---- Back closes what's open on top -------------------------------------
+  // A reel opened in a chat plays in a viewer drawn over the chat, with no
+  // page of its own in the history, so the phone's Back would leave the chat
+  // too. The app asks here first: close the viewer (or a pop-up) with its own
+  // Close button, or Escape, and only go back a page if nothing was open.
+  // The Close button is looked for only inside the viewer, never in the page
+  // around it: the chat's own Back arrow would take you to the chat list.
+  var CLOSE_LABEL = /^(close|dismiss)$/i;
+
+  function visible(el) { return el.getClientRects().length > 0; }
+
+  function topDialog() {
+    var d = document.querySelectorAll('[role="dialog"], [aria-modal="true"]');
+    for (var i = d.length - 1; i >= 0; i--) if (visible(d[i])) return d[i];
+    return null;
+  }
+
+  function closeButtonIn(scope) {
+    var els = scope.querySelectorAll('[aria-label]');
+    for (var i = 0; i < els.length; i++) {
+      if (!CLOSE_LABEL.test((els[i].getAttribute('aria-label') || '').trim()) || !visible(els[i])) continue;
+      return els[i].closest('button, [role="button"], a') || els[i];
+    }
+    return null;
+  }
+
+  // The smallest box around the video that has a Close button, stopping
+  // before the box that holds the chat (its message box).
+  function viewerCloseButton(video) {
+    for (var el = video.parentElement, n = 0; el && el !== document.body && n < 12; el = el.parentElement, n++) {
+      if (hasTextInput(el)) return null;
+      var b = closeButtonIn(el);
+      if (b) return b;
+    }
+    return null;
+  }
+
+  window.__instadm.overlayOpen = function (dialogsOnly) {
+    return !!(topDialog() || (!dialogsOnly && fullScreenVideo()));
+  };
+
+  window.__instadm.closeOverlay = function (dialogsOnly) {
+    var dialog = topDialog(), video = dialogsOnly ? null : fullScreenVideo();
+    if (!dialog && !video) return 'none';
+    var btn = dialog ? closeButtonIn(dialog) : null;
+    if (!btn && video) btn = viewerCloseButton(video);
+    if (btn) { btn.click(); return 'closed'; }
+    var target = document.activeElement || document.body;
+    ['keydown', 'keyup'].forEach(function (type) {
+      target.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+    });
+    return 'escape';
   };
 
   // ---- Passive readers for Insights: your DMs list, your posts, likes ------

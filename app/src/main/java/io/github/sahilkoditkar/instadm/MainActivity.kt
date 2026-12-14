@@ -167,11 +167,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     check != null -> check?.stop()
                     insightsPanel.visibility == View.VISIBLE -> hideInsights()
-                    webView.canGoBack() -> webView.goBack()
-                    // Nothing to go back to, but not on the inbox (e.g. after
-                    // being bounced back to a chat): go to the inbox first.
-                    !isInbox(currentUrl) -> webView.loadUrl(UrlPolicy.INBOX)
-                    else -> finish()
+                    else -> closeOverlayOrGoBack()
                 }
             }
         })
@@ -727,6 +723,43 @@ class MainActivity : AppCompatActivity() {
         if (revealed) return
         revealed = true
         view.animate().alpha(1f).setDuration(220).start()
+    }
+
+    /**
+     * Back: first close whatever Instagram has open on top of the page (a reel
+     * playing over a chat, a pop-up), which has no page of its own in the
+     * history; only if nothing was open, go back a page.
+     */
+    private fun closeOverlayOrGoBack() {
+        // A story is its own page and Back from it already works: leave it be.
+        if (UrlPolicy.isStory(currentUrl)) return goBackAPage()
+        // On a post or reel page the video is the page, not something on top
+        // of it, so only a pop-up (e.g. the likes list) is closed there.
+        val dialogsOnly = UrlPolicy.isSharedItem(currentUrl)
+        webView.evaluateJavascript(
+            "window.__instadm && window.__instadm.closeOverlay ? window.__instadm.closeOverlay($dialogsOnly) : 'none'",
+        ) { result ->
+            when (result?.trim('"')) {
+                "closed" -> Unit
+                // Escape was sent; if the viewer is still there, it didn't work.
+                "escape" -> handler.postDelayed({
+                    webView.evaluateJavascript("!!(window.__instadm && window.__instadm.overlayOpen($dialogsOnly))") { open ->
+                        if (open == "true") goBackAPage()
+                    }
+                }, 250)
+                else -> goBackAPage()
+            }
+        }
+    }
+
+    private fun goBackAPage() {
+        when {
+            webView.canGoBack() -> webView.goBack()
+            // Nothing to go back to, but not on the inbox (e.g. after
+            // being bounced back to a chat): go to the inbox first.
+            !isInbox(currentUrl) -> webView.loadUrl(UrlPolicy.INBOX)
+            else -> finish()
+        }
     }
 
     private fun isInbox(url: String?): Boolean =

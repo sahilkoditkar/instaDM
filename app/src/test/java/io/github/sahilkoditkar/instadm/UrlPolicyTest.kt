@@ -305,4 +305,15 @@ class UrlPolicyTest {
         assertEquals(true, UrlPolicy.isSafeReturn("$ig/my.name_1/saved/", me))
         assertEquals(false, UrlPolicy.isSafeReturn("$ig/p/C1abcDEF/", me))
     }
+
+    @Test
+    fun sharedItemPagesAreRecognised() {
+        val ig = "https://www.instagram.com"
+        assertEquals(true, UrlPolicy.isSharedItem("$ig/reel/C1abcDEF/"))
+        assertEquals(true, UrlPolicy.isSharedItem("$ig/someone/p/C1abcDEF/"))
+        assertEquals(true, UrlPolicy.isSharedItem("$ig/stories/someone/123/"))
+        assertEquals(false, UrlPolicy.isSharedItem("$ig/direct/t/123/"))
+        assertEquals(false, UrlPolicy.isSharedItem(UrlPolicy.INBOX))
+        assertEquals(false, UrlPolicy.isSharedItem(null))
+    }
 }

@@ -92,6 +92,10 @@ password and security) and your username. Instagram's own menu on your profile w
 Instagram moves on to the next person's (the endless loop), you're taken back to the chat
 or list you came from. Highlights open one at a time.
 
+**Back:** a reel opened in a chat plays in a viewer on top of the chat, with no page of
+its own, so Back first closes that viewer (or any pop-up) with Instagram's own Close button
+and leaves you in the chat; only when nothing is open does it go back a page.
+
 **2× speed:** hold the left or right side of a full-screen reel to play it at double speed,
 as in Instagram's app; let go to return to normal. A tap still does what Instagram does.
 
@@ -176,6 +180,14 @@ page or a pop-up, 2× only on a hold of the outer thirds, and the release doesn'
 
 ```bash
 node tools/page-script-test/passive-test.js
+```
+
+`back-test.js` checks that Back closes a reel viewer or pop-up over a chat (its Close
+button, else Escape) without touching the chat's own buttons, falls back to going back a
+page when nothing closes it, and leaves the video alone on a reel's own page:
+
+```bash
+node tools/page-script-test/back-test.js
 ```
 
 

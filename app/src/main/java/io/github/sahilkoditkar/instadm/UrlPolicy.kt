@@ -188,6 +188,9 @@ object UrlPolicy {
     private val STORY_USER = Regex("[A-Za-z0-9._]{1,30}")
 
     /** A story page (someone's stories or a highlight). */
+    /** A single shared post, reel or story page (one that has its own address). */
+    fun isSharedItem(url: String?): Boolean = instagramPath(url)?.let { sharedItemKey(it) } != null
+
     fun isStory(url: String?): Boolean = instagramPath(url)?.let { sharedItemKey(it)?.startsWith("stories/") } == true
 
     /** Item types whose second segment is the item's code: /p/<code>/, /reel/<code>/, ... */
