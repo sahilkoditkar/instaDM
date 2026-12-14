@@ -126,7 +126,7 @@ class FollowCheck(private val host: Host, private val username: String) {
                     "done" -> host.evaluate("window.__instadm.collect.take()") { list ->
                         if (finished) return@evaluate
                         val names = try { Snapshot.names(JSONArray(unquote(list))) } catch (_: Exception) { emptySet() }
-                        done(names, CheckLimits.isComplete(state, reason))
+                        done(names, CheckLimits.isComplete(state, reason, names.size, target))
                     }
                     else -> finish(Outcome.Failed(state))
                 }

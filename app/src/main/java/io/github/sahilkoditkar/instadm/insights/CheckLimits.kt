@@ -44,7 +44,26 @@ object CheckLimits {
     /** Whether a list of this size (0 = count not shown) may be read. */
     fun listSizeOk(count: Int): Boolean = count <= MAX_LIST
 
-    /** Reasons from the page script that mean the whole list was read. */
-    fun isComplete(state: String?, reason: String?): Boolean =
-        state == "done" && (reason == "end_of_list" || reason == "reached_count")
+    /**
+     * Instagram's lists can come up a little short of the count on your
+     * profile (deactivated or restricted accounts aren't listed), so "the
+     * end" counts as the whole list only within this fraction of the count.
+     */
+    const val END_TOLERANCE = 0.95
+
+    /**
+     * Whether the whole list was read: the page script reached the count
+     * your profile shows, or reached the end of the list having read nearly
+     * that many. Stopping early (slow loading that looked like the end, the
+     * size cap, you) is never complete: comparing a partial list with the
+     * last one would show people as unfollowing who didn't.
+     */
+    fun isComplete(state: String?, reason: String?, read: Int, target: Int): Boolean {
+        if (state != "done") return false
+        return when (reason) {
+            "reached_count" -> true
+            "end_of_list" -> target <= 0 || read >= target * END_TOLERANCE
+            else -> false
+        }
+    }
 }

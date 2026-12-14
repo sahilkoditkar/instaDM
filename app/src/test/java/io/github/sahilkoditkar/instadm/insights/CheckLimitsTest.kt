@@ -42,10 +42,19 @@ class CheckLimitsTest {
 
     @Test
     fun onlyWholeListsCountAsComplete() {
-        assertTrue(CheckLimits.isComplete("done", "end_of_list"))
-        assertTrue(CheckLimits.isComplete("done", "reached_count"))
-        assertFalse(CheckLimits.isComplete("done", "max_names"))
-        assertFalse(CheckLimits.isComplete("done", "stopped_loading"))
-        assertFalse(CheckLimits.isComplete("limited", "instagram_limit"))
+        assertTrue(CheckLimits.isComplete("done", "reached_count", 500, 500))
+        assertTrue(CheckLimits.isComplete("done", "end_of_list", 500, 500))
+        // A few hidden (deactivated) accounts: still the whole list.
+        assertTrue(CheckLimits.isComplete("done", "end_of_list", 480, 500))
+        assertFalse(CheckLimits.isComplete("done", "max_names", 1000, 1000))
+        assertFalse(CheckLimits.isComplete("done", "stopped_loading", 500, 500))
+        assertFalse(CheckLimits.isComplete("limited", "instagram_limit", 500, 500))
+    }
+
+    @Test
+    fun anEndThatComesTooEarlyIsNotComplete() {
+        // Loading stalled and looked like the end after 12 of 1,300.
+        assertFalse(CheckLimits.isComplete("done", "end_of_list", 12, 1300))
+        assertFalse(CheckLimits.isComplete("done", "end_of_list", 470, 500))
     }
 }
