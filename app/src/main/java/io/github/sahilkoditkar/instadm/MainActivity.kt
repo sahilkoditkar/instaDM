@@ -40,7 +40,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import io.github.sahilkoditkar.instadm.insights.CheckLimits
 import io.github.sahilkoditkar.instadm.insights.FollowCheck
 import io.github.sahilkoditkar.instadm.insights.FollowInsights
 import io.github.sahilkoditkar.instadm.insights.InsightsPanel
@@ -76,7 +75,6 @@ class MainActivity : AppCompatActivity() {
     /** The follower check running now, if any (see [startCheck]). */
     private var check: FollowCheck? = null
     private var checkUser: String? = null
-    private var checkCounted = false
     private val tabViews = mutableMapOf<UrlPolicy.Tab, Pair<ImageView, TextView>>()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
@@ -119,6 +117,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         username = UrlPolicy.normalizeUsername(prefs().getString(KEY_USERNAME, null))
+        prefs().edit { OLD_LIMIT_KEYS.forEach(::remove) }
 
         webView = createWebView()
         barBox = createBar()
@@ -405,6 +404,13 @@ class MainActivity : AppCompatActivity() {
         strip.addView(progressText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         strip.addView(
             Button(this).apply {
+                setText(R.string.insights_done)
+                isAllCaps = false
+                setOnClickListener { check?.finishList() }
+            },
+        )
+        strip.addView(
+            Button(this).apply {
                 setText(R.string.insights_stop)
                 isAllCaps = false
                 setOnClickListener { check?.stop() }
@@ -426,31 +432,20 @@ class MainActivity : AppCompatActivity() {
         updateBar()
     }
 
-    /** Shows the saved results for the account you're logged in as, and whether Check now may run. */
+    /** Shows the saved results for the account you're logged in as. */
     private fun renderInsights(notice: String?) {
-        val now = System.currentTimeMillis()
         val u = username
         val current = u?.let { Snapshot.fromJson(readFile(insightsFile(it, "current"))) }
         val previous = u?.let { Snapshot.fromJson(readFile(insightsFile(it, "previous"))) }
-        val verdict = CheckLimits.canStart(now, prefLong(KEY_CHECK_AT), prefLong(KEY_LIMITED_AT))
-        val wait = when (verdict) {
-            is CheckLimits.Verdict.TooSoon -> getString(R.string.insights_too_soon, relative(verdict.nextAt))
-            is CheckLimits.Verdict.PausedAfterLimit -> getString(R.string.insights_paused, relative(verdict.until))
-            CheckLimits.Verdict.Ok -> null
-        }
         insightsPanel.render(
             insights = current?.let { FollowInsights.from(it, previous) },
             checkedAt = current?.checkedAt,
-            notice = listOfNotNull(notice, wait).joinToString("\n\n").ifEmpty { null },
-            canCheck = verdict == CheckLimits.Verdict.Ok,
+            notice = notice,
+            canCheck = true, // you scroll, so there's no limit on checks
         )
     }
 
     private fun confirmCheck() {
-        // Checked again here, so the limits hold whatever the screen showed.
-        if (CheckLimits.canStart(System.currentTimeMillis(), prefLong(KEY_CHECK_AT), prefLong(KEY_LIMITED_AT))
-            != CheckLimits.Verdict.Ok
-        ) return renderInsights(null)
         AlertDialog.Builder(this)
             .setTitle(R.string.insights_confirm_title)
             .setMessage(R.string.insights_confirm_message)
@@ -466,9 +461,10 @@ class MainActivity : AppCompatActivity() {
     private fun startCheck(u: String) {
         if (check != null) return
         checkUser = u
-        checkCounted = false
         val run = FollowCheck(checkHost, u)
         check = run
+        // You're reading while you scroll; don't let the screen time out mid-list.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideInsights()
         progressStrip.visibility = View.VISIBLE
         updateBar()
@@ -490,12 +486,6 @@ class MainActivity : AppCompatActivity() {
         override fun currentPath(): String? = currentUrl?.let { Uri.parse(it).path }
 
         override fun onProgress(step: FollowCheck.Step, count: Int, target: Int) {
-            if (step != FollowCheck.Step.OPENING_PROFILE && !checkCounted) {
-                // A check counts toward the once-a-day limit from the moment it
-                // starts reading, whether or not it finishes.
-                checkCounted = true
-                prefs().edit { putLong(KEY_CHECK_AT, System.currentTimeMillis()) }
-            }
             progressText.text = when (step) {
                 FollowCheck.Step.OPENING_PROFILE -> getString(R.string.insights_progress_profile)
                 else -> {
@@ -512,6 +502,7 @@ class MainActivity : AppCompatActivity() {
             val u = checkUser
             check = null
             checkUser = null
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             progressStrip.visibility = View.GONE
             val notice = when (outcome) {
                 is FollowCheck.Outcome.Done -> {
@@ -521,13 +512,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     null
                 }
-                is FollowCheck.Outcome.TooBig ->
-                    if (outcome.followers < 0 || outcome.following < 0) getString(R.string.insights_no_counts)
-                    else getString(R.string.insights_too_big, outcome.followers, outcome.following)
-                FollowCheck.Outcome.Limited -> {
-                    prefs().edit { putLong(KEY_LIMITED_AT, System.currentTimeMillis()) }
-                    getString(R.string.insights_limited)
-                }
+                FollowCheck.Outcome.NoCounts -> getString(R.string.insights_no_counts)
+                FollowCheck.Outcome.Limited -> getString(R.string.insights_limited)
                 FollowCheck.Outcome.Cancelled -> getString(R.string.insights_cancelled)
                 is FollowCheck.Outcome.Failed -> getString(R.string.insights_failed)
             }
@@ -539,11 +525,6 @@ class MainActivity : AppCompatActivity() {
     private fun insightsFile(user: String, which: String) = File(File(filesDir, "insights").apply { mkdirs() }, "$user-$which.json")
 
     private fun readFile(f: File): String? = try { if (f.exists()) f.readText() else null } catch (_: Exception) { null }
-
-    private fun prefLong(key: String): Long? = prefs().getLong(key, 0L).takeIf { it > 0 }
-
-    private fun relative(at: Long): CharSequence =
-        android.text.format.DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS)
 
     private val refreshUsername = Runnable { findUsername(mayFetch = false) {} }
 
@@ -713,7 +694,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        check?.stop() // a check only runs while you can see it
+        // A check survives the app going to the background or the screen
+        // turning off: you carry on scrolling where you left off.
         CookieManager.getInstance().flush() // keep you logged in
     }
 
@@ -730,7 +712,7 @@ class MainActivity : AppCompatActivity() {
         const val BOUNCE_WINDOW_MS = 10_000L
         const val PREFS = "instadm"
         const val KEY_USERNAME = "username"
-        const val KEY_CHECK_AT = "insights_check_at"
-        const val KEY_LIMITED_AT = "insights_limited_at"
+        /** Left over from the once-a-day limit of earlier builds; cleared on start. */
+        val OLD_LIMIT_KEYS = listOf("insights_check_at", "insights_limited_at")
     }
 }

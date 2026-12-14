@@ -16,10 +16,10 @@
     <string name="tab_insights">Insights</string>
     <string name="insights_title">Insights</string>
     <string name="insights_intro">See who doesn\'t follow you back, and who you don\'t follow back. InstaDM reads your own followers and following lists on Instagram\'s website, the same lists you can open from your profile.</string>
-    <string name="insights_how_it_works">How it works: InstaDM opens your followers list, then your following list, and scrolls each one slowly, the way you would by hand (one scroll every 2 to 4 seconds). You\'ll see it happen. It only reads the names on screen, makes no requests of its own, and keeps the results on this phone. To stay well inside Instagram\'s limits it runs at most once a day, only for lists of up to 1,000 accounts, and it stops at once, and pauses for a week, if Instagram ever says to try again later.</string>
+    <string name="insights_how_it_works">How it works: InstaDM opens your followers list and you scroll down through it; InstaDM reads the names as they appear. When it has them all (or you tap Done at the bottom), it opens your following list and you do the same. InstaDM never scrolls or taps anything itself and makes no requests of its own, so to Instagram it\'s just you looking at your own lists. Results stay on this phone.</string>
     <string name="insights_check_now">Check now</string>
     <string name="insights_confirm_title">Read your lists now?</string>
-    <string name="insights_confirm_message">InstaDM will open your followers and following lists and scroll them slowly. This takes a few minutes. Keep the app open; tap Stop at any time.</string>
+    <string name="insights_confirm_message">InstaDM will open your followers list. Scroll down to the bottom; the bar at the top shows how many names it has read. Then it opens your following list for you to scroll too. The screen stays on while you do.</string>
     <string name="insights_start">Start</string>
     <string name="insights_summary">%1$d followers, %2$d following, %3$d mutuals. Checked %4$s.</string>
     <string name="insights_partial">This check didn\'t get to the end of a list, so the lists below may include people who do follow you.</string>
@@ -32,16 +32,14 @@
     <string name="insights_none">Nobody.</string>
     <string name="insights_show_all">Show all %1$d</string>
     <string name="insights_progress_profile">Opening your profile…</string>
-    <string name="insights_progress_list">Reading your %1$s: %2$d of %3$d</string>
-    <string name="insights_progress_list_unknown">Reading your %1$s: %2$d so far</string>
+    <string name="insights_progress_list">Scroll your %1$s: %2$d of %3$d read</string>
+    <string name="insights_progress_list_unknown">Scroll your %1$s: %2$d read</string>
     <string name="insights_followers">followers</string>
     <string name="insights_following">following</string>
     <string name="insights_stop">Stop</string>
-    <string name="insights_too_soon">You can check again %1$s. Once a day keeps you well inside Instagram\'s limits.</string>
-    <string name="insights_paused">Instagram asked to slow down during the last check, so checks are paused until %1$s.</string>
-    <string name="insights_too_big">Your lists are too long to read safely here (%1$d followers, %2$d following; the limit is 1,000 each). Nothing was read.</string>
     <string name="insights_no_counts">InstaDM couldn\'t see your follower counts on your profile, so it didn\'t start.</string>
-    <string name="insights_limited">Instagram showed a \"try again later\" message, so InstaDM stopped at once. It won\'t check again for a week.</string>
+    <string name="insights_limited">Instagram showed a \"try again later\" message, so InstaDM stopped reading. Nothing was saved. Try again in a while.</string>
     <string name="insights_cancelled">Stopped. Nothing was saved.</string>
-    <string name="insights_failed">The check didn\'t finish (the list didn\'t open or you left it). Nothing was saved.</string>
+    <string name="insights_failed">The check didn\'t finish (the list didn\'t open, or you left it). Nothing was saved.</string>
+    <string name="insights_done">Done</string>
 </resources>

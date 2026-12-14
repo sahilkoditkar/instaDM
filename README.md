@@ -29,24 +29,21 @@ not something drawn over Instagram's site, and it only appears on the inbox, you
 profile (including its Saved tab) and Insights; it hides inside a chat and while the keyboard is open.
 Your Saved is the Saved tab on your profile, as in Instagram itself.
 
-**Insights (proof of concept):** who doesn't follow you back, who you don't follow back,
-mutuals, and, from your second full check on, who stopped following you in between.
-Tap *Check now* and the app does what you'd do by hand: it opens your own followers
-list, then your following list, on Instagram's website, and scrolls each slowly while
-reading the usernames on screen. You watch it happen and can tap *Stop* at any time.
-It makes no requests of its own (only Instagram's page loads the list as it scrolls),
-never logs in anywhere else, and keeps the results on the phone (they're deleted when
-you log out). To stay well inside what a person does by hand, these limits are built in
-and can't be changed in the app:
+**Insights:** who doesn't follow you back, who you don't follow back, mutuals, and, from
+your second full check on, who stopped following you in between. Tap *Check now* and the
+app opens your own followers list; **you scroll it**, and the app reads the usernames as
+they appear (a bar at the top shows "120 of 480 read"). When it has them all, or you tap
+*Done* at the bottom, it opens your following list and you do the same. The app never
+scrolls, taps or requests anything itself, so to Instagram it's just you looking at your
+own lists; there's no limit on how often you check. The screen stays on during a check,
+and the check survives the screen turning off or switching apps (carry on scrolling).
+Tapping someone in the list is blocked and brings you back to the list; nothing read so
+far is lost. Results stay on the phone and are deleted when you log out.
 
-| Limit | Value |
-|---|---|
-| How often | One check a day |
-| List size | Up to 1,000 followers and 1,000 following; bigger lists aren't read at all |
-| Pace | One scroll every 2 to 4 seconds, a 10-second rest every 20 scrolls |
-| Length | At most 200 scrolls per list |
-| If Instagram says "try again later" | Stops at once; no checks for a week |
-| Leaving the app or the list | Stops; nothing is saved |
+A list counts as complete when the count on your profile is reached, or when you tap Done
+having read at least 95% of it (deactivated accounts are counted but not listed); "who
+stopped following you" is only worked out from complete lists. If Instagram shows "try
+again later", reading stops and nothing is saved.
 
 The names are plain text you can copy; tapping them doesn't open profiles (other
 people's profiles stay blocked). The code is in the
@@ -134,15 +131,15 @@ node tools/page-script-test/run.js
 node tools/page-script-test/reel-test.js
 ```
 
-`insights-collect-test.js` runs the Insights list reader against a mock followers page
-that loads more rows as it scrolls (in jsdom, so no browser download is needed) and checks
-that it reads the whole list, skips "Suggested for you", never goes past its caps or pace,
-makes no requests of its own, and stops on Stop, on leaving the page and on a "try again
-later" message:
+`insights-browser-test.js` runs the Insights list reader in Chromium against a mock
+followers page that loads more rows as the end comes into view, with the test scrolling
+like a person (in a scroll box and with the whole page scrolling). It checks that the
+reader never scrolls by itself, reads every name (also with fast flicks), skips
+"Suggested for you", makes no requests of its own, and stops on Done, Stop, leaving the
+page and a "try again later" message:
 
 ```bash
-npm i jsdom
-node tools/page-script-test/insights-collect-test.js
+node tools/page-script-test/insights-browser-test.js
 ```
 
 ### Performance profile

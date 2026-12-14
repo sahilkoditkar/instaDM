@@ -9,8 +9,8 @@
  * 4. Small app-like polish: no grey tap flash, gentle fade when switching
  *    chats, pop-ups that ease in.
  * 5. Finds the logged-in username for the app's Profile tab (when asked).
- * 6. Insights: when you tap "Check now", scrolls your own followers / following
- *    list at a hand-like pace and reads the usernames on screen (see below).
+ * 6. Insights: while you scroll your own followers / following list, reads
+ *    the usernames that appear on screen (see below). Never scrolls itself.
  *
  * Banner detection is deliberately cautious. It only acts on text that is
  * inside an element pinned to the screen (position fixed/sticky) or a dialog,
@@ -518,31 +518,20 @@
   }, { capture: true, passive: false });
 
   // ---- Reading your own followers / following list (Insights) ---------------
-  // Only when you tap "Check now" in the app's Insights tab. The app opens your
-  // own /<you>/followers/ or /<you>/following/ page; this scrolls that list
-  // slowly, the way you would by hand, and reads the usernames already on the
-  // screen. It never calls Instagram's API itself: the only requests are the
-  // ones Instagram's own page makes as the list scrolls. It stops at the end
-  // of the list, when you tap Stop, if you leave the page, or as soon as
-  // Instagram shows a "try again later" / restricted message. Names stay in
-  // the page until the app reads them, and nothing is sent anywhere.
+  // Only while you're doing an Insights check. The app opens your own
+  // /<you>/followers/ or /<you>/following/ page and YOU scroll it; this just
+  // reads the usernames that appear on screen. It never scrolls, taps or
+  // requests anything itself, so Instagram sees nothing but you scrolling.
+  // It stops reading at the count your profile shows, when you tap Done or
+  // Stop, if you leave the page, or when Instagram shows a "try again later"
+  // message. Names stay in the page until the app takes them; nothing is sent.
   var LIMIT_TEXT = /\b(try again later|please wait a few minutes|we restrict certain activity|action blocked|temporarily blocked|too many requests)\b/i;
-  var SUGGESTED_TEXT = /^(suggested for you|suggestions for you|suggested)$/i;
-  // Hard limits, not settings: the app passes no overrides. They keep a run
-  // slower than a person scrolling by hand and short enough to finish in a few
-  // minutes. (Tests may speed the clock up, never raise the caps.)
-  var COLLECT_LIMITS = {
-    minDelay: 2000,     // ms between scrolls, at random between min and max
-    maxDelay: 4000,
-    restEvery: 20,      // a longer pause every so many scrolls
-    restDelay: 10000,
-    waitForList: 20000, // give up if no list shows up
-    stallSteps: 8,      // scrolls with nothing new before deciding it's the end
-    maxSteps: 200,      // about 12 minutes at most
-    maxNames: 1000,     // bigger lists: use Instagram's data download instead
-  };
-  var collect = { state: 'idle', kind: null, names: [], seen: {}, steps: 0, reason: null, target: 0 };
-  var collectTimer = null;
+  var SUGGESTED_TEXT = /^\s*(suggested for you|suggestions for you|suggested)\s*$/i;
+  var READ_EVERY = 400; // ms; also on scroll, at most every 150 ms
+
+  var collect = { state: 'idle', kind: null, me: null, names: [], seen: {}, count: 0, reason: null, target: 0 };
+  var readLinks = typeof WeakSet === 'function' ? new WeakSet() : null;
+  var readTimer = null, lastRead = 0, suggested = null;
 
   function profileLinkName(a, me) {
     var m = /^\/([A-Za-z0-9._]{1,30})\/?$/.exec(a.getAttribute('href') || '');
@@ -550,41 +539,20 @@
     return u && u !== me ? u : null;
   }
 
-  function isScroller(el) {
-    if (!el || el === document.body || el === document.documentElement) return false;
-    var oy = getComputedStyle(el).overflowY;
-    return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 4;
-  }
-
-  // The list's own scroll box (a dialog on wide screens), or the page itself.
-  function listScroller(link) {
-    for (var el = link; el; el = el.parentElement) if (isScroller(el)) return el;
-    return document.scrollingElement || document.documentElement;
-  }
-
-  function suggestedHeading() {
-    var nodes = document.querySelectorAll('h1, h2, h3, h4, span, div');
-    for (var i = 0; i < nodes.length; i++) {
-      var n = nodes[i];
-      if (n.children.length <= 1 && SUGGESTED_TEXT.test(textOf(n))) return n;
+  // "Suggested for you" under your following list: those aren't yours. Found
+  // by its text node (no layout work), and remembered while it's on the page.
+  function suggestedHeading(scope) {
+    if (suggested && suggested.isConnected) return suggested;
+    suggested = null;
+    var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false);
+    var t;
+    while ((t = walker.nextNode())) {
+      if (t.nodeValue.length < 40 && SUGGESTED_TEXT.test(t.nodeValue)) {
+        suggested = t.parentElement;
+        return suggested;
+      }
     }
     return null;
-  }
-
-  function listLinks(me) {
-    var dialog = document.querySelector('[role="dialog"]');
-    var scope = dialog || document.querySelector('main') || document.body;
-    var all = scope ? scope.querySelectorAll('a[href]') : [];
-    var cut = suggestedHeading(); // "Suggested for you" under your list: not yours
-    var out = [];
-    for (var i = 0; i < all.length; i++) {
-      var a = all[i];
-      if (a.closest('nav, header, [role="navigation"], [data-instadm-tabbar]')) continue;
-      if (cut && (cut.compareDocumentPosition(a) & 4 /* FOLLOWING */)) continue;
-      var u = profileLinkName(a, me);
-      if (u) out.push({ el: a, name: u });
-    }
-    return out;
   }
 
   function onListPage(kind, me) {
@@ -592,84 +560,91 @@
     return p === '/' + me + '/' + kind;
   }
 
+  // Instagram's "try again later" pop-up. Only short dialogs are read (the
+  // followers list itself is a dialog on wide screens).
+  function limitShown() {
+    var boxes = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+    for (var i = 0; i < boxes.length; i++) {
+      var t = boxes[i].textContent || '';
+      if (t.length < 600 && LIMIT_TEXT.test(t)) return true;
+    }
+    return false;
+  }
+
   function stopCollect(state, reason) {
-    if (collectTimer) clearTimeout(collectTimer);
-    collectTimer = null;
+    if (readTimer) clearInterval(readTimer);
+    readTimer = null;
+    document.removeEventListener('scroll', onListScroll, true);
     collect.state = state;
     collect.reason = reason || null;
   }
 
-  function collectStep(kind, me, opt, startedAt, stalled) {
-    collectTimer = null;
-    if (collect.state !== 'running' && collect.state !== 'waiting') return;
-    if (!onListPage(kind, me)) return stopCollect('stopped', 'left_page');
+  function readNow() {
+    if (collect.state !== 'reading') return;
+    lastRead = Date.now();
+    if (!onListPage(collect.kind, collect.me)) return stopCollect('stopped', 'left_page');
+    if (limitShown()) return stopCollect('limited', 'instagram_limit');
     var dialog = document.querySelector('[role="dialog"]');
-    var limitBox = dialog || document.body;
-    if (limitBox && LIMIT_TEXT.test(textOf(limitBox).slice(0, 4000))) return stopCollect('limited', 'instagram_limit');
-
-    var links = listLinks(me);
-    if (!links.length) {
-      if (Date.now() - startedAt > opt.waitForList) return stopCollect('error', 'no_list');
-      collect.state = 'waiting';
-      collectTimer = setTimeout(function () { collectStep(kind, me, opt, startedAt, 0); }, 500);
-      return;
+    var scope = dialog || document.querySelector('main') || document.body;
+    if (!scope) return;
+    var all = scope.querySelectorAll('a[href]');
+    var fresh = [];
+    for (var i = 0; i < all.length; i++) {
+      if (readLinks && readLinks.has(all[i])) continue;
+      fresh.push(all[i]);
     }
-    collect.state = 'running';
-    var before = collect.names.length;
-    for (var i = 0; i < links.length; i++) {
-      var u = links[i].name;
-      if (!collect.seen[u]) { collect.seen[u] = true; collect.names.push(u); }
+    if (!fresh.length) return;
+    var cut = suggestedHeading(scope);
+    for (var j = 0; j < fresh.length; j++) {
+      var a = fresh[j];
+      if (cut && (cut.compareDocumentPosition(a) & 4 /* FOLLOWING */)) continue; // re-checked later
+      if (readLinks) readLinks.add(a);
+      if (a.closest('nav, header, [role="navigation"], [data-instadm-tabbar]')) continue;
+      var u = profileLinkName(a, collect.me);
+      if (u && !collect.seen[u]) { collect.seen[u] = true; collect.names.push(u); collect.count++; }
     }
-    stalled = collect.names.length > before ? 0 : stalled + 1;
-    collect.steps++;
-    if (collect.target && collect.names.length >= collect.target) return stopCollect('done', 'reached_count');
-    if (collect.names.length >= opt.maxNames) { collect.names.length = opt.maxNames; return stopCollect('done', 'max_names'); }
-    if (collect.steps >= opt.maxSteps) return stopCollect('done', 'max_steps');
+    if (collect.target && collect.count >= collect.target) stopCollect('done', 'reached_count');
+  }
 
-    var box = listScroller(links[links.length - 1].el);
-    var atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
-    if (stalled >= opt.stallSteps && atEnd) return stopCollect('done', 'end_of_list');
-    if (stalled >= opt.stallSteps * 3) return stopCollect('done', 'stopped_loading');
-
-    // Scroll most of a screen, like a thumb flick, so the page loads the next part.
-    box.scrollTop = box.scrollTop + Math.max(200, Math.round(box.clientHeight * 0.8));
-    var wait = opt.minDelay + Math.random() * (opt.maxDelay - opt.minDelay);
-    if (opt.restEvery && collect.steps % opt.restEvery === 0) wait += opt.restDelay;
-    collectTimer = setTimeout(function () { collectStep(kind, me, opt, startedAt, stalled); }, wait);
+  function onListScroll() {
+    if (Date.now() - lastRead >= 150) readNow();
   }
 
   window.__instadm.collect = {
     // kind: 'followers' or 'following'; me: your username; target: the count
-    // Instagram shows, if known (stops there); opt: timing overrides (tests).
-    start: function (kind, me, target, opt) {
+    // your profile shows (reading stops there), or 0 if unknown.
+    start: function (kind, me, target) {
       me = cleanName(me);
       if (!me || (kind !== 'followers' && kind !== 'following')) return 'bad_args';
-      if (collect.state === 'running' || collect.state === 'waiting') return 'busy';
-      var o = {};
-      var testClock = window.__instadmTest === true;
-      for (var k in COLLECT_LIMITS) {
-        var v = COLLECT_LIMITS[k];
-        var want = opt && typeof opt[k] === 'number' ? opt[k] : v;
-        // Caps can only go down; timings only change under a test page.
-        o[k] = (k === 'maxNames' || k === 'maxSteps') ? Math.min(want, v) : (testClock ? want : v);
-      }
-      collect = { state: 'waiting', kind: kind, names: [], seen: {}, steps: 0, reason: null, target: target > 0 ? target : 0 };
-      collectStep(kind, me, o, Date.now(), 0);
+      if (collect.state === 'reading') return 'busy';
+      collect = { state: 'reading', kind: kind, me: me, names: [], seen: {}, count: 0, reason: null,
+        target: target > 0 ? target : 0 };
+      readLinks = typeof WeakSet === 'function' ? new WeakSet() : null;
+      suggested = null;
+      readTimer = setInterval(readNow, READ_EVERY);
+      document.addEventListener('scroll', onListScroll, { capture: true, passive: true });
+      readNow();
       return 'started';
     },
+    // You tapped Done: read what's on screen one last time and finish.
+    finish: function () {
+      if (collect.state !== 'reading') return;
+      readNow();
+      if (collect.state === 'reading') stopCollect('done', 'you_finished');
+    },
     stop: function () {
-      if (collect.state === 'running' || collect.state === 'waiting') stopCollect('stopped', 'you_stopped');
+      if (collect.state === 'reading') stopCollect('stopped', 'you_stopped');
     },
     status: function () {
       return JSON.stringify({
-        state: collect.state, kind: collect.kind, count: collect.names.length,
-        target: collect.target, steps: collect.steps, reason: collect.reason,
+        state: collect.state, kind: collect.kind, count: collect.count,
+        target: collect.target, reason: collect.reason,
       });
     },
-    // The names read so far, then forgotten by the page.
+    // The names read since the last take(), then forgotten by the page.
     take: function () {
       var names = JSON.stringify(collect.names);
-      collect.names = []; collect.seen = {};
+      collect.names = [];
       return names;
     },
   };
