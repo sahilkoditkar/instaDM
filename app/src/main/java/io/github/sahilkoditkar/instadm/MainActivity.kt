@@ -42,7 +42,13 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.sahilkoditkar.instadm.insights.FollowCheck
 import io.github.sahilkoditkar.instadm.insights.FollowInsights
+import io.github.sahilkoditkar.instadm.insights.DmHistory
+import io.github.sahilkoditkar.instadm.insights.DmInsights
 import io.github.sahilkoditkar.instadm.insights.InsightsPanel
+import io.github.sahilkoditkar.instadm.insights.InsightsStore
+import io.github.sahilkoditkar.instadm.insights.PostLog
+import io.github.sahilkoditkar.instadm.insights.Timeline
+import io.github.sahilkoditkar.instadm.insights.Weekly
 import io.github.sahilkoditkar.instadm.insights.Snapshot
 import java.io.File
 import org.json.JSONArray
@@ -121,7 +127,8 @@ class MainActivity : AppCompatActivity() {
 
         webView = createWebView()
         barBox = createBar()
-        insightsPanel = InsightsPanel(this, onCheck = ::confirmCheck).apply { visibility = View.GONE }
+        insightsPanel = InsightsPanel(this, onCheck = ::confirmCheck, onOpenPost = ::openOwnPost)
+            .apply { visibility = View.GONE }
         progressStrip = createProgressStrip()
         val content = FrameLayout(this).apply {
             addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -335,6 +342,7 @@ class MainActivity : AppCompatActivity() {
             check?.stop()
             // Logged out: forget the lists read for that account too.
             File(filesDir, "insights").deleteRecursively()
+            store = null
         }
         username = u
         prefs().edit { if (u == null) remove(KEY_USERNAME) else putString(KEY_USERNAME, u) }
@@ -432,16 +440,31 @@ class MainActivity : AppCompatActivity() {
         updateBar()
     }
 
-    /** Shows the saved results for the account you're logged in as. */
+    /** Shows what's saved for the account you're logged in as. */
     private fun renderInsights(notice: String?) {
-        val u = username
-        val current = u?.let { Snapshot.fromJson(readFile(insightsFile(it, "current"))) }
-        val previous = u?.let { Snapshot.fromJson(readFile(insightsFile(it, "previous"))) }
+        lastNotice = notice
+        val now = System.currentTimeMillis()
+        val st = store()
+        val current = st?.current()
+        val previous = st?.previous()
+        val dms = st?.dms ?: DmHistory()
+        val posts = st?.posts ?: PostLog()
+        val timeline = st?.timeline ?: Timeline()
         insightsPanel.render(
-            insights = current?.let { FollowInsights.from(it, previous) },
-            checkedAt = current?.checkedAt,
-            notice = notice,
-            canCheck = true, // you scroll, so there's no limit on checks
+            InsightsPanel.State(
+                follow = current?.let { FollowInsights.from(it, previous) },
+                checkedAt = current?.checkedAt,
+                notice = notice,
+                weekly = Weekly.from(now, timeline, dms, posts),
+                circle = DmInsights.circle(dms, now),
+                drifting = DmInsights.drifting(dms, now),
+                timeline = timeline,
+                posts = posts,
+                followers = current?.takeIf { it.followersComplete }?.followers,
+                chatsTracked = dms.threads.size,
+                diagnostics = diagnostics(dms, posts),
+                now = now,
+            ),
         )
     }
 
@@ -506,10 +529,7 @@ class MainActivity : AppCompatActivity() {
             progressStrip.visibility = View.GONE
             val notice = when (outcome) {
                 is FollowCheck.Outcome.Done -> {
-                    if (u != null) {
-                        insightsFile(u, "current").takeIf { it.exists() }?.renameTo(insightsFile(u, "previous"))
-                        insightsFile(u, "current").writeText(outcome.snapshot.toJson())
-                    }
+                    if (u != null && u == username) store()?.saveCheck(outcome.snapshot)
                     null
                 }
                 FollowCheck.Outcome.NoCounts -> getString(R.string.insights_no_counts)
@@ -521,10 +541,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Results live in the app's private storage, one file pair per account. */
-    private fun insightsFile(user: String, which: String) = File(File(filesDir, "insights").apply { mkdirs() }, "$user-$which.json")
+    // ---- Passive Insights: what the page noted while you were on your inbox,
+    // your profile, your posts and their likes (see instadm-page.js) --------
 
-    private fun readFile(f: File): String? = try { if (f.exists()) f.readText() else null } catch (_: Exception) { null }
+    private var store: InsightsStore? = null
+    private var lastNotice: String? = null
+    private var lastHarvestPage: String? = null
+    private val harvestTotals = mutableMapOf<String, Int>()
+
+    /** Insights storage for the account you're logged in as. */
+    private fun store(): InsightsStore? {
+        val u = username ?: return null
+        val s = store
+        if (s != null && storeUser == u) return s
+        storeUser = u
+        return InsightsStore(filesDir, u).also { store = it }
+    }
+    private var storeUser: String? = null
+
+    private val harvestTick = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, HARVEST_MS)
+            val u = username ?: return
+            if (UrlPolicy.decide(currentUrl, currentUrl, u) != UrlPolicy.Decision.ALLOW) return
+            webView.evaluateJavascript(
+                "window.__instadm && window.__instadm.harvest ? window.__instadm.harvest('$u') : null",
+            ) { raw ->
+                if (u != username) return@evaluateJavascript
+                val json = try { if (raw != null && raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else null } catch (_: Exception) { null }
+                noteHarvestStats(json)
+                if (store()?.harvest(json) == true && insightsPanel.visibility == View.VISIBLE) renderInsights(lastNotice)
+            }
+        }
+    }
+
+    /** Running counts of how the page's reading went, for "What InstaDM has read". */
+    private fun noteHarvestStats(json: String?) {
+        val o = try { org.json.JSONObject(json ?: return) } catch (_: Exception) { return }
+        o.optString("page").takeIf { it.isNotEmpty() && !o.isNull("page") }?.let { lastHarvestPage = it }
+        val st = o.optJSONObject("stats") ?: return
+        st.keys().forEach { k -> harvestTotals[k] = (harvestTotals[k] ?: 0) + st.optInt(k) }
+    }
+
+    /** Counts only (no names), so it can be copied and shared to debug a reading. */
+    private fun diagnostics(dms: DmHistory, posts: PostLog): String {
+        val p = posts.posts.values
+        return listOf(
+            "chats: ${dms.threads.size} (with username ${dms.threads.values.count { it.user != null }}, " +
+                "multi-day ${dms.threads.values.count { it.days.size > 1 }})",
+            "posts: ${p.size} (dated ${p.count { it.date != null }}, with likes ${p.count { it.likes != null }}, " +
+                "with comments ${p.count { it.comments != null }}, likes lists ${p.count { it.likers.isNotEmpty() }})",
+            "this session: " + (harvestTotals.entries.sortedBy { it.key }.joinToString(", ") { "${it.key} ${it.value}" }
+                .ifEmpty { "nothing read yet" }) + (lastHarvestPage?.let { "; last page $it" } ?: ""),
+        ).joinToString("\n")
+    }
+
+    /** A post from Top posts: open it (one of your own, so it's allowed). */
+    private fun openOwnPost(code: String) {
+        if (!PostLog.CODE.matches(code)) return
+        hideInsights()
+        webView.loadUrl("https://www.instagram.com/p/$code/")
+    }
 
     private val refreshUsername = Runnable { findUsername(mayFetch = false) {} }
 
@@ -692,8 +769,15 @@ class MainActivity : AppCompatActivity() {
         webView.saveState(outState)
     }
 
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(harvestTick)
+        handler.postDelayed(harvestTick, HARVEST_MS)
+    }
+
     override fun onPause() {
         super.onPause()
+        handler.removeCallbacks(harvestTick)
         // A check survives the app going to the background or the screen
         // turning off: you carry on scrolling where you left off.
         CookieManager.getInstance().flush() // keep you logged in
@@ -711,6 +795,7 @@ class MainActivity : AppCompatActivity() {
         const val MAX_BOUNCES = 4
         const val BOUNCE_WINDOW_MS = 10_000L
         const val PREFS = "instadm"
+        const val HARVEST_MS = 2_500L
         const val KEY_USERNAME = "username"
         /** Left over from the once-a-day limit of earlier builds; cleared on start. */
         val OLD_LIMIT_KEYS = listOf("insights_check_at", "insights_limited_at")

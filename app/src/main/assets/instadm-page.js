@@ -11,6 +11,9 @@
  * 5. Finds the logged-in username for the app's Profile tab (when asked).
  * 6. Insights: while you scroll your own followers / following list, reads
  *    the usernames that appear on screen (see below). Never scrolls itself.
+ *    Also notes, passively, your inbox's chat names and times, your posts'
+ *    dates, likes and likers, for the app's Insights screen.
+ * 7. Hold the left or right side of a full-screen reel to play it at 2x.
  *
  * Banner detection is deliberately cautious. It only acts on text that is
  * inside an element pinned to the screen (position fixed/sticky) or a dialog,
@@ -494,6 +497,7 @@
 
   document.addEventListener('touchmove', function (e) {
     var t = e.touches[0];
+    if (t) holdMoved(t); // before the lock below can swallow the move
     if (t) blockVerticalMove(e, t.clientX, t.clientY);
   }, { capture: true, passive: false });
 
@@ -648,6 +652,277 @@
       return names;
     },
   };
+
+  // ---- Passive readers for Insights: your DMs list, your posts, likes ------
+  // Nothing here scrolls, taps or requests anything. While you're on one of
+  // these pages, it notes what is already on screen (also as you scroll),
+  // and the app collects it every few seconds with harvest():
+  // - your inbox: each chat's name and how long ago it was active ("2h",
+  //   "3w"). Never message text.
+  // - your profile grid: each post's code and date (from Instagram's own
+  //   picture descriptions, "Photo by ... on March 3, 2024").
+  // - one of your posts: its like and comment counts and date.
+  // - a post's likes list: the usernames on it.
+  var AGO_UNITS = { s: 1, m: 60, min: 60, h: 3600, d: 86400, w: 604800, y: 31536000 };
+  var AGO_END = /[·•]\s*(\d+)\s*(min|s|m|h|d|w|y)\s*$/i;
+  var AGO_ALONE = /^(\d+)\s*(min|s|m|h|d|w|y)$/i;
+  var MONTHS = 'january february march april may june july august september october november december'.split(' ');
+  var GRID_DATE = /\bon ([A-Z][a-z]+) (\d{1,2}), (\d{4})/;
+  var passiveMe = null, passiveLast = 0;
+  var harvestBuf = null;
+  function resetHarvest() {
+    harvestBuf = { inbox: {}, grid: {}, post: null, likers: null,
+      stats: { inboxRows: 0, inboxNoTime: 0, inboxFromPicture: 0, gridItems: 0, gridDated: 0 } };
+  }
+  resetHarvest();
+
+  function passivePage(me) {
+    var raw = location.pathname, p = raw.replace(/\/+$/, '') + '/';
+    if (/^\/direct\/inbox\//i.test(p)) return { kind: 'inbox' };
+    if (!me) return null;
+    var m = /^\/(?:([A-Za-z0-9._]+)\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)\/liked_by\/$/.exec(p);
+    if (m) return { kind: 'likers', code: m[2] };
+    m = /^\/(?:([A-Za-z0-9._]+)\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)\/$/.exec(p);
+    if (m) return { kind: 'post', code: m[2], owner: m[1] ? m[1].toLowerCase() : null };
+    var lp = p.toLowerCase();
+    if (lp === '/' + me + '/' || lp === '/' + me + '/reels/') return { kind: 'grid' };
+    return null;
+  }
+
+  function agoOf(lines) {
+    for (var i = 0; i < lines.length; i++) {
+      if (/^active\b/i.test(lines[i])) continue; // "Active 2h ago" is presence, not a message
+      var m = AGO_END.exec(lines[i]) || AGO_ALONE.exec(lines[i]);
+      if (m) {
+        var unit = AGO_UNITS[m[2].toLowerCase()];
+        return { sec: parseInt(m[1], 10) * unit, unit: unit };
+      }
+      if (/(^|[·•]\s*)(now|just now)$/i.test(lines[i])) return { sec: 0, unit: 60 };
+    }
+    return null;
+  }
+
+  function readInbox() {
+    var st = harvestBuf.stats;
+    var cands = document.querySelectorAll('a[href^="/direct/t/"], [role="listitem"], [role="button"]');
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (el.closest('nav, header, [role="navigation"], [data-instadm-tabbar], [role="dialog"]')) continue;
+      var img = el.querySelector('img');
+      if (!img) continue;
+      var text = el.innerText || '';
+      if (!text || text.length > 400) continue;
+      var lines = text.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      if (lines.length < 2) continue;
+      var ago = agoOf(lines.slice(1));
+      if (!ago) { st.inboxNoTime++; continue; }
+      var alt = (img.getAttribute('alt') || '');
+      var am = /^(.+?)'s profile picture$/i.exec(alt);
+      var user = am ? cleanName(am[1]) : null;
+      var link = el.matches('a[href^="/direct/t/"]') ? el : el.querySelector('a[href^="/direct/t/"]');
+      var id = link && /\/direct\/t\/([A-Za-z0-9_-]+)/.exec(link.getAttribute('href') || '');
+      var name = lines[0].slice(0, 80);
+      var key = id ? 't:' + id[1] : (user ? 'u:' + user : 'n:' + name.toLowerCase());
+      if (!harvestBuf.inbox[key]) { st.inboxRows++; if (user) st.inboxFromPicture++; }
+      harvestBuf.inbox[key] = { key: key, name: name, user: user, agoSec: ago.sec, unitSec: ago.unit, at: Date.now() };
+    }
+  }
+
+  function readGrid(me) {
+    var st = harvestBuf.stats;
+    var scope = document.querySelector('main') || document.body;
+    var links = scope.querySelectorAll('a[href*="/p/"], a[href*="/reel/"], a[href*="/tv/"]');
+    for (var i = 0; i < links.length; i++) {
+      var href = links[i].getAttribute('href') || '';
+      var m = /^\/(?:([A-Za-z0-9._]+)\/)?(p|reel|tv)\/([A-Za-z0-9_-]+)\/?$/.exec(href);
+      if (!m || (m[1] && m[1].toLowerCase() !== me)) continue;
+      var code = m[3];
+      var img = links[i].querySelector('img[alt]');
+      var dm = img && GRID_DATE.exec(img.getAttribute('alt') || '');
+      var date = null;
+      if (dm) {
+        var mon = MONTHS.indexOf(dm[1].toLowerCase());
+        if (mon >= 0) date = dm[3] + '-' + ('0' + (mon + 1)).slice(-2) + '-' + ('0' + dm[2]).slice(-2);
+      }
+      var prev = harvestBuf.grid[code];
+      if (!prev) { st.gridItems++; if (date) st.gridDated++; }
+      harvestBuf.grid[code] = { code: code, date: date || (prev && prev.date) || null, reel: m[2] !== 'p' };
+    }
+  }
+
+  function numberIn(s) {
+    var n = parseInt(String(s).replace(/[^\d]/g, ''), 10);
+    return isNaN(n) ? null : n;
+  }
+
+  function readPost(page, me) {
+    var scope = document.querySelector('main') || document.body;
+    var likes = null, comments = null, views = null, owner = page.owner;
+    var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false);
+    var t, n = 0, text = '';
+    while ((t = walker.nextNode()) && n++ < 4000) {
+      var v = t.nodeValue.replace(/\s+/g, ' ').trim();
+      if (!v || v.length > 60) continue;
+      var m;
+      if (likes === null && (m = /^([\d,.\s]+)\s+likes?$/i.exec(v))) likes = numberIn(m[1]);
+      else if (comments === null && (m = /^view all ([\d,.\s]+) comments?$/i.exec(v))) comments = numberIn(m[1]);
+      else if (views === null && (m = /^([\d,.\s]+)\s+(views|plays)$/i.exec(v))) views = numberIn(m[1]);
+    }
+    // "Liked by alex and 23 others": 24 likes.
+    if (likes === null) {
+      var others = /liked by\s+\S+\s+and\s+([\d,.]+)\s+others/i.exec(scope.textContent || '');
+      if (others) likes = numberIn(others[1]) + 1;
+    }
+    if (!owner) {
+      var first = scope.querySelector('article a[href], header a[href]');
+      var om = first && /^\/([A-Za-z0-9._]{1,30})\/?$/.exec(first.getAttribute('href') || '');
+      owner = om ? om[1].toLowerCase() : null;
+    }
+    // The likes list may open as a pop-up over the post, without its own address.
+    var dialogs = document.querySelectorAll('[role="dialog"]');
+    for (var d = 0; d < dialogs.length; d++) {
+      var heads = dialogs[d].querySelectorAll('h1, h2, h3, h4, [role="heading"]');
+      for (var h = 0; h < heads.length; h++) {
+        if (/^\s*likes\s*$/i.test(heads[h].textContent || '')) { readLikers(page, me, dialogs[d]); break; }
+      }
+    }
+    var time = scope.querySelector('time[datetime]');
+    harvestBuf.post = { code: page.code, mine: owner === me, likes: likes, comments: comments, views: views,
+      date: time ? (time.getAttribute('datetime') || '').slice(0, 10) : null };
+  }
+
+  function readLikers(page, me, within) {
+    var dialog = within || document.querySelector('[role="dialog"]');
+    var scope = dialog || document.querySelector('main') || document.body;
+    var all = scope.querySelectorAll('a[href]');
+    if (!harvestBuf.likers || harvestBuf.likers.code !== page.code) harvestBuf.likers = { code: page.code, names: {} };
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].closest('nav, header, [role="navigation"], [data-instadm-tabbar]')) continue;
+      var u = profileLinkName(all[i], me);
+      if (u) harvestBuf.likers.names[u] = true;
+    }
+  }
+
+  function passiveRead() {
+    passiveLast = Date.now();
+    var page = passivePage(passiveMe);
+    if (!page) return;
+    try {
+      if (page.kind === 'inbox') readInbox();
+      else if (page.kind === 'grid') readGrid(passiveMe);
+      else if (page.kind === 'post') readPost(page, passiveMe);
+      else if (page.kind === 'likers') readLikers(page, passiveMe);
+    } catch (e) { /* never break the page */ }
+  }
+
+  document.addEventListener('scroll', function () {
+    if (passiveMe !== null && Date.now() - passiveLast > 300) passiveRead();
+  }, { capture: true, passive: true });
+
+  // Called by the app every few seconds: what was read since the last call.
+  window.__instadm.harvest = function (me) {
+    passiveMe = cleanName(me) || '';
+    passiveRead();
+    var b = harvestBuf;
+    var out = { page: (passivePage(passiveMe) || {}).kind || null, stats: b.stats, grid: [], inbox: [], post: b.post,
+      likers: b.likers ? { code: b.likers.code, names: Object.keys(b.likers.names) } : null };
+    for (var k in b.inbox) out.inbox.push(b.inbox[k]);
+    for (var c in b.grid) out.grid.push(b.grid[c]);
+    resetHarvest();
+    return JSON.stringify(out);
+  };
+
+  // ---- Hold a reel's left or right side to play it at 2x --------------------
+  // Like Instagram's app: press and hold the outer third of a full-screen
+  // video, and it plays at double speed until you let go. A short tap still
+  // does whatever Instagram does (pause, mute); after a hold, the tap that
+  // the release would otherwise make is swallowed so the reel keeps playing.
+  var SPEED = 2, HOLD_MS = 300;
+  var hold = null, swallowUntil = 0, speedBadge = null;
+
+  function bigVideoAt(x, y) {
+    var videos = document.getElementsByTagName('video');
+    var vw = window.innerWidth, vh = window.innerHeight;
+    for (var i = 0; i < videos.length; i++) {
+      var r = videos[i].getBoundingClientRect();
+      if (r.width < vw * 0.8 || r.height < vh * 0.4) continue;
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return { v: videos[i], r: r };
+    }
+    return null;
+  }
+
+  function showSpeedBadge(on) {
+    if (on) {
+      if (!speedBadge) {
+        speedBadge = document.createElement('div');
+        speedBadge.setAttribute('data-instadm-speed', '');
+        speedBadge.textContent = SPEED + '× ▸▸';
+        speedBadge.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);' +
+          'z-index:2147483647;pointer-events:none;padding:4px 12px;border-radius:14px;' +
+          'background:rgba(0,0,0,.55);color:#fff;font:600 13px system-ui,sans-serif;';
+      }
+      (document.body || document.documentElement).appendChild(speedBadge);
+    } else if (speedBadge && speedBadge.parentNode) {
+      speedBadge.parentNode.removeChild(speedBadge);
+    }
+  }
+
+  function play(v) {
+    try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) { /* not playable */ }
+  }
+  function keepPlaying() { if (hold && hold.active && this.paused) play(this); }
+
+  function endHold() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    if (hold.active) {
+      hold.v.playbackRate = hold.rate;
+      hold.v.removeEventListener('pause', keepPlaying);
+      showSpeedBadge(false);
+      swallowUntil = Date.now() + 500;
+    }
+    hold = null;
+  }
+
+  document.addEventListener('touchstart', function (e) {
+    endHold();
+    if (e.touches.length !== 1) return;
+    var t = e.touches[0];
+    var hit = bigVideoAt(t.clientX, t.clientY);
+    if (!hit) return;
+    var third = hit.r.width / 3;
+    if (t.clientX > hit.r.left + third && t.clientX < hit.r.right - third) return; // middle: Instagram's own
+    hold = { v: hit.v, x: t.clientX, y: t.clientY, active: false, rate: hit.v.playbackRate || 1 };
+    hold.timer = setTimeout(function () {
+      if (!hold) return;
+      hold.active = true;
+      hold.v.playbackRate = SPEED;
+      hold.v.addEventListener('pause', keepPlaying);
+      if (hold.v.paused) play(hold.v);
+      showSpeedBadge(true);
+      window.__instadm.speedHolds = (window.__instadm.speedHolds || 0) + 1;
+    }, HOLD_MS);
+  }, { capture: true, passive: true });
+
+  // A finger that moves is a swipe, not a hold. Called from the reel lock's
+  // touchmove handler, which runs first and may stop the event.
+  function holdMoved(t) {
+    if (hold && !hold.active && Math.abs(t.clientX - hold.x) + Math.abs(t.clientY - hold.y) > 12) endHold();
+  }
+
+  document.addEventListener('touchend', endHold, { capture: true, passive: true });
+  document.addEventListener('touchcancel', endHold, { capture: true, passive: true });
+
+  // Only the click (Instagram's tap-to-pause) and the long-press menu are
+  // swallowed; pointer up/down still reach the page so nothing gets stuck.
+  ['click', 'contextmenu'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if ((hold && hold.active) || Date.now() < swallowUntil) {
+        if (e.cancelable) e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, { capture: true });
+  });
 
   // The follower / following counts on your profile page ("1,234 followers"),
   // so the app can refuse big lists and knows when one is complete. -1 when

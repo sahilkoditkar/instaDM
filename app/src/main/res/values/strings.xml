@@ -42,4 +42,56 @@
     <string name="insights_cancelled">Stopped. Nothing was saved.</string>
     <string name="insights_failed">The check didn\'t finish (the list didn\'t open, or you left it). Nothing was saved.</string>
     <string name="insights_done">Done</string>
+    <string name="insights_week_title">This week</string>
+    <string name="insights_week_followers">Followers: +%1$d, −%2$d</string>
+    <string name="insights_week_talked">Talked most with %1$s</string>
+    <string name="insights_week_drifting">%1$d friends drifting (see below)</string>
+    <string name="insights_week_posts">%1$d posts this week, %2$d this year</string>
+    <string name="insights_week_empty">Nothing yet. This fills in as you use InstaDM: your inbox, a follower check, scrolling your profile.</string>
+    <string name="insights_circle_title">Your circle</string>
+    <string name="insights_circle_empty">Who you actually talk to, from your inbox. InstaDM notes each chat\'s name and when it was last active while you\'re on your inbox (never your messages). Open the app as usual; this builds up over a few days.</string>
+    <string name="insights_circle_note">Days with messages in the last 30 days, as seen each time you opened your inbox. It gets more accurate over a few weeks.</string>
+    <plurals name="insights_circle_row">
+        <item quantity="one">%1$s · %2$d day</item>
+        <item quantity="other">%1$s · %2$d days</item>
+    </plurals>
+    <string name="insights_drifting_title">Drifting</string>
+    <string name="insights_drifting_empty">Nobody yet: chats that go quiet for over a month show here. Scroll down your inbox once so InstaDM sees older chats too.</string>
+    <string name="insights_drifting_row">%1$s · last talked %2$s</string>
+    <string name="insights_followers_title">Followers</string>
+    <string name="insights_history_title">Follower history</string>
+    <string name="insights_history_empty">Each check after the first adds who followed and unfollowed you, with the date.</string>
+    <string name="insights_oneway_title">One-way follows, longest first (%1$d)</string>
+    <string name="insights_oneway_row">@%1$s · since %2$s</string>
+    <string name="insights_posts_title">Your posts</string>
+    <string name="insights_posts_empty">Open your profile (the Profile tab) and scroll to the bottom of your posts: InstaDM reads each post\'s date. Open a post to read its likes and comments; open its likes and scroll to see who liked it.</string>
+    <string name="insights_posts_summary">%1$d posts read from your profile.</string>
+    <string name="insights_posts_undated">%1$d without a date (reels often have none on the grid; open one to read its date).</string>
+    <string name="insights_posts_per_year">Posts per year</string>
+    <string name="insights_posts_by_month">%1$d by month</string>
+    <string name="insights_posts_gap">Longest break: %1$d days (%2$s to %3$s)</string>
+    <string name="insights_top_posts">Top posts</string>
+    <string name="insights_top_posts_empty">Open your posts to read their likes: each one you open is added here.</string>
+    <string name="insights_top_posts_more">Only posts you\'ve opened are ranked; open more to fill this in.</string>
+    <string name="insights_reel">reel</string>
+    <plurals name="insights_likes">
+        <item quantity="one">%1$d like</item>
+        <item quantity="other">%1$d likes</item>
+    </plurals>
+    <plurals name="insights_comments">
+        <item quantity="one">%1$d comment</item>
+        <item quantity="other">%1$d comments</item>
+    </plurals>
+    <string name="insights_best_days">Best day to post (average likes)</string>
+    <plurals name="insights_avg_likes">
+        <item quantity="one">%1$d like</item>
+        <item quantity="other">%1$d likes</item>
+    </plurals>
+    <string name="insights_fans_title">Top fans</string>
+    <string name="insights_fans_empty">On one of your posts, open its likes and scroll the list: InstaDM notes who liked it. Do it on a few posts to see who likes your posts most.</string>
+    <string name="insights_fan_row">@%1$s · liked %2$d of %3$d</string>
+    <string name="insights_silent">Followers who haven\'t liked any (%1$d)</string>
+    <string name="insights_silent_note">Of the %1$d posts whose likes you\'ve read. Based on your last follower check.</string>
+    <string name="insights_what_was_read">What InstaDM has read</string>
+    <string name="insights_copied">Copied</string>
 </resources>

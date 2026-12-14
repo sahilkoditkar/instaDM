@@ -29,7 +29,7 @@ not something drawn over Instagram's site, and it only appears on the inbox, you
 profile (including its Saved tab) and Insights; it hides inside a chat and while the keyboard is open.
 Your Saved is the Saved tab on your profile, as in Instagram itself.
 
-**Insights:** who doesn't follow you back, who you don't follow back, mutuals, and, from
+**Insights, followers:** who doesn't follow you back, who you don't follow back, mutuals, and, from
 your second full check on, who stopped following you in between. Tap *Check now* and the
 app opens your own followers list; **you scroll it**, and the app reads the usernames as
 they appear (a bar at the top shows "120 of 480 read"). When it has them all, or you tap
@@ -44,6 +44,25 @@ A list counts as complete when the count on your profile is reached, or when you
 having read at least 95% of it (deactivated accounts are counted but not listed); "who
 stopped following you" is only worked out from complete lists. If Instagram shows "try
 again later", reading stops and nothing is saved.
+
+**Insights, the rest.** All of it is read off pages you're already on, never by
+scrolling or requesting anything, and stored only on the phone:
+
+- **This week:** a card at the top: follower changes, who you talked to most, how many
+  friends are drifting, posts this week and this year.
+- **Your circle and Drifting:** while you're on your inbox, InstaDM notes each chat's name
+  and when it was last active ("2h", "3w"), never message text. Each time a chat moves on,
+  that's a day you talked. Your circle is who you talked to on the most days in the last
+  30; Drifting is chats quiet for 1 to 12 months, the ones you used to talk in most first.
+  It gets more accurate over a few weeks of normal use.
+- **Follower history:** every follower check after the first adds a dated line of who
+  followed and unfollowed you, and one-way follows show since when they've been one-way.
+- **Your posts:** scroll your profile to the bottom once and InstaDM reads each post's date
+  from Instagram's own picture descriptions (posts per year and month, longest break). Open
+  a post and its likes and comments are noted (top posts, best day to post); open its likes
+  and scroll, and who liked it is noted (top fans, followers who haven't liked any).
+- **What InstaDM has read:** counts only, tap to copy, to check a reading against what
+  you see.
 
 The names are plain text you can copy; tapping them doesn't open profiles (other
 people's profiles stay blocked). The code is in the
@@ -67,6 +86,9 @@ never accepted as usernames, so they can't be used to unlock those pages.
 **Settings:** long-press Profile for a menu with *Instagram settings* (edit
 profile, privacy, blocked accounts, close friends, notifications, Accounts Center for
 password and security) and your username. Instagram's own menu on your profile works too.
+
+**2× speed:** hold the left or right side of a full-screen reel to play it at double speed,
+as in Instagram's app; let go to return to normal. A tap still does what Instagram does.
 
 **Reels sent in DMs:** Instagram plays them in a viewer on top of the chat. You can watch
 the one you opened (the same goes for reels opened from your Saved), but swiping up or
@@ -141,6 +163,16 @@ page and a "try again later" message:
 ```bash
 node tools/page-script-test/insights-browser-test.js
 ```
+
+`passive-test.js` checks the passive readers and the 2× hold against mock inbox, profile,
+post and likes pages and a full-screen reel (real touch events): times read correctly,
+"Active 5m ago" ignored, no message text taken, only your own posts, likes read from the
+page or a pop-up, 2× only on a hold of the outer thirds, and the release doesn't pause:
+
+```bash
+node tools/page-script-test/passive-test.js
+```
+
 
 ### Performance profile
 
