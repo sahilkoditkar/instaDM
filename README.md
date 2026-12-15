@@ -92,9 +92,16 @@ password and security) and your username. Instagram's own menu on your profile w
 Instagram moves on to the next person's (the endless loop), you're taken back to the chat
 or list you came from. Highlights open one at a time.
 
-**Back:** a reel opened in a chat plays in a viewer on top of the chat, with no page of
-its own, so Back first closes that viewer (or any pop-up) with Instagram's own Close button
-and leaves you in the chat; only when nothing is open does it go back a page.
+**Back** works like an app, not a website ([`BackRules`](app/src/main/java/io/github/sahilkoditkar/instadm/BackRules.kt)):
+
+1. Something open on top closes first: a reel playing over a chat or a pop-up closes with
+   Instagram's own Close button, and you stay in the chat.
+2. Messages (the chat list) is home: Back there closes the app, wherever you were before.
+3. Tabs don't pile up: Back from Profile or Insights goes to Messages, not to the tab you
+   were on before.
+4. Inside a tab, Back retraces your steps: profile → settings → a setting, then back, back,
+   back; a chat → a friend's profile → their post, then back to the chat and the list.
+5. With nothing to retrace, Back goes to Messages.
 
 **2× speed:** hold the left or right side of a full-screen reel to play it at double speed,
 as in Instagram's app; let go to return to normal. A tap still does what Instagram does.

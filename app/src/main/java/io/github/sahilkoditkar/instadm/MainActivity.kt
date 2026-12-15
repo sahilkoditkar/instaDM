@@ -84,6 +84,14 @@ class MainActivity : AppCompatActivity() {
     private val tabViews = mutableMapOf<UrlPolicy.Tab, Pair<ImageView, TextView>>()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
+    /**
+     * The history entry you reached by tapping a tab (index and address), so
+     * Back from it goes to Messages instead of the tab you were on before.
+     * See [BackRules].
+     */
+    private var tabEntry: Pair<Int, String>? = null
+    private var tabTapPending: UrlPolicy.Tab? = null
+
     /** Set after bouncing off a blocked page, so Back can't return to it. */
     private var clearHistoryWhenLoaded = false
     private var lastBlockToastAt = 0L
@@ -166,7 +174,11 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     check != null -> check?.stop()
-                    insightsPanel.visibility == View.VISIBLE -> hideInsights()
+                    // Insights is a tab: Back goes to Messages, like any other tab.
+                    insightsPanel.visibility == View.VISIBLE -> {
+                        hideInsights()
+                        if (!isInbox(currentUrl)) openTab(UrlPolicy.Tab.MESSAGES)
+                    }
                     else -> closeOverlayOrGoBack()
                 }
             }
@@ -175,6 +187,10 @@ class MainActivity : AppCompatActivity() {
         updateBar()
         if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(UrlPolicy.INBOX)
+        } else {
+            savedInstanceState.getString(STATE_TAB_URL)?.let {
+                tabEntry = savedInstanceState.getInt(STATE_TAB_INDEX) to it
+            }
         }
     }
 
@@ -296,9 +312,14 @@ class MainActivity : AppCompatActivity() {
         val url = "https://www.instagram.com$path"
         // Already there. (From Saved or another tab on your profile, Profile
         // still takes you back to the profile itself.)
-        val here = if (tab == UrlPolicy.Tab.PROFILE) UrlPolicy.isProfileHome(currentUrl, username)
-        else UrlPolicy.tabFor(currentUrl, username) == tab
+        val here = when (tab) {
+            UrlPolicy.Tab.PROFILE -> UrlPolicy.isProfileHome(currentUrl, username)
+            // From Message requests, Messages (and Back) still go to the chat list.
+            UrlPolicy.Tab.MESSAGES -> isInbox(currentUrl)
+            else -> UrlPolicy.tabFor(currentUrl, username) == tab
+        }
         if (here) return
+        tabTapPending = tab
         // Instagram keeps its own (hidden) links to the inbox and your
         // profile in the page; clicking one switches instantly without
         // reloading the site. If there isn't one, load the page.
@@ -655,6 +676,7 @@ class MainActivity : AppCompatActivity() {
                 UrlPolicy.Decision.ALLOW -> {
                     if (UrlPolicy.isLogout(url)) saveUsername(null)
                     currentUrl = url
+                    noteTabEntry(view, url)
                     if (UrlPolicy.isSafeReturn(url, username)) returnUrl = url
                     updateBar()
                     // On the inbox, quietly check who's logged in (no network),
@@ -688,6 +710,7 @@ class MainActivity : AppCompatActivity() {
             if (clearHistoryWhenLoaded && decide(url) == UrlPolicy.Decision.ALLOW) {
                 clearHistoryWhenLoaded = false
                 view.clearHistory()
+                tabEntry = null // the old positions are gone
             }
             CookieManager.getInstance().flush()
         }
@@ -752,14 +775,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Back with nothing open on top: see [BackRules]. */
     private fun goBackAPage() {
-        when {
-            webView.canGoBack() -> webView.goBack()
-            // Nothing to go back to, but not on the inbox (e.g. after
-            // being bounced back to a chat): go to the inbox first.
-            !isInbox(currentUrl) -> webView.loadUrl(UrlPolicy.INBOX)
-            else -> finish()
+        when (BackRules.decide(isInbox(currentUrl), onTabEntry(), webView.canGoBack())) {
+            BackRules.Action.CLOSE_APP -> finish()
+            BackRules.Action.TO_INBOX -> goTo(UrlPolicy.Tab.MESSAGES, "/direct/inbox/")
+            BackRules.Action.GO_BACK -> webView.goBack()
         }
+    }
+
+    /** Remembers the entry a tab tap landed on (the tab's own page). */
+    private fun noteTabEntry(view: WebView, url: String?) {
+        val pending = tabTapPending ?: return
+        tabTapPending = null // only the next page counts
+        if (url == null || UrlPolicy.tabFor(url, username) != pending) return
+        // Read the history once this update has settled into it.
+        handler.post {
+            val list = view.copyBackForwardList()
+            if (list.currentItem?.url == url) tabEntry = list.currentIndex to url
+        }
+    }
+
+    private fun onTabEntry(): Boolean {
+        val entry = tabEntry ?: return false
+        val list = webView.copyBackForwardList()
+        return entry.first == list.currentIndex && entry.second == list.currentItem?.url
     }
 
     private fun isInbox(url: String?): Boolean =
@@ -810,6 +850,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         webView.saveState(outState)
+        tabEntry?.let { outState.putInt(STATE_TAB_INDEX, it.first); outState.putString(STATE_TAB_URL, it.second) }
     }
 
     override fun onResume() {
@@ -840,6 +881,8 @@ class MainActivity : AppCompatActivity() {
         const val PREFS = "instadm"
         const val HARVEST_MS = 2_500L
         const val KEY_USERNAME = "username"
+        const val STATE_TAB_INDEX = "tabEntryIndex"
+        const val STATE_TAB_URL = "tabEntryUrl"
         /** Left over from the once-a-day limit of earlier builds; cleared on start. */
         val OLD_LIMIT_KEYS = listOf("insights_check_at", "insights_limited_at")
     }
