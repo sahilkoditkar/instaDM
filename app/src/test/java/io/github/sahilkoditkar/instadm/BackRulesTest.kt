@@ -44,9 +44,9 @@ class BackRulesTest {
     fun aChatGoesBackToMessagesThenCloses() {
         val t = Trail("inbox")
         t.open("chat")
-        t.open("friend")
-        t.open("friend's post")
-        assertEquals(listOf("friend's post", "friend", "chat", "inbox"), t.backsToClose())
+        t.open("shared post")
+        t.open("its comments")
+        assertEquals(listOf("its comments", "shared post", "chat", "inbox"), t.backsToClose())
     }
 
     @Test

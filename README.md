@@ -100,7 +100,8 @@ or list you came from. Highlights open one at a time.
 3. Tabs don't pile up: Back from Profile or Insights goes to Messages, not to the tab you
    were on before.
 4. Inside a tab, Back retraces your steps: profile → settings → a setting, then back, back,
-   back; a chat → a friend's profile → their post, then back to the chat and the list.
+   back; a chat → a post shared in it → its comments, then back to the post, the chat and
+   the list.
 5. With nothing to retrace, Back goes to Messages.
 
 **2× speed:** hold the left or right side of a full-screen reel to play it at double speed,
