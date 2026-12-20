@@ -152,10 +152,26 @@ keyPassword=...
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
-Every push also builds a debug APK on GitHub (the *Build APK* workflow in
-[`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)). Open the run
-under the repository's **Actions** tab and download **instadm-debug-apk** from its
-Artifacts.
+Each build's version code is the minutes since 1970 at build time, so every build, on
+GitHub or local, installs as an update over the one before.
+
+**Signed builds on GitHub.** Every push runs the tests and builds a debug APK (the *Build
+APK* workflow in [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)).
+With these four repository secrets (Settings → Secrets and variables → Actions) it also
+builds the release APK signed with the app's key:
+
+| Secret | Value |
+|---|---|
+| `INSTADM_KEYSTORE_B64` | the keystore file, base64 on one line (`base64 -w0 your.keystore`) |
+| `INSTADM_STORE_PASSWORD` | the keystore password |
+| `INSTADM_KEY_ALIAS` | the key's alias |
+| `INSTADM_KEY_PASSWORD` | the key's password |
+
+The job checks that the APK is signed with the installed app's certificate (SHA-256
+`c865908a…c7c001a7c9`) and fails otherwise, since a differently signed APK can't update it.
+The signed APK is the **instadm-apk** artifact of each run. Each push to `main` is also
+published as a release, so the newest is always at
+<https://github.com/sahilkoditkar/instaDM/releases/latest/download/InstaDM.apk>.
 
 ### Testing the page script
 

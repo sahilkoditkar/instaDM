@@ -6,7 +6,8 @@ plugins {
 }
 
 // Release signing reads keystore.properties at the repo root (git-ignored).
-// Without it, release builds come out unsigned.
+// Without it, release builds come out unsigned. On GitHub, the workflow
+// writes it from the repository's secrets (see .github/workflows/build-apk.yml).
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -20,8 +21,10 @@ android {
         applicationId = "io.github.sahilkoditkar.instadm"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        // Minutes since 1970: every build is newer than the last, whether it
+        // was built on GitHub or locally, so each one installs as an update.
+        versionCode = (System.currentTimeMillis() / 60_000).toInt()
+        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "local")
     }
 
     signingConfigs {
