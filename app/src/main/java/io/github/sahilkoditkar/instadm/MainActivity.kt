@@ -51,6 +51,10 @@ import io.github.sahilkoditkar.instadm.insights.Timeline
 import io.github.sahilkoditkar.instadm.insights.Weekly
 import io.github.sahilkoditkar.instadm.insights.Snapshot
 import java.io.File
+import android.text.format.DateUtils
+import androidx.core.content.pm.PackageInfoCompat
+import io.github.sahilkoditkar.instadm.Health.Feature
+import org.json.JSONObject
 import org.json.JSONArray
 
 /**
@@ -131,6 +135,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         username = UrlPolicy.normalizeUsername(prefs().getString(KEY_USERNAME, null))
+        health = Health(prefs().getString(KEY_HEALTH, null))
         prefs().edit { OLD_LIMIT_KEYS.forEach(::remove) }
 
         webView = createWebView()
@@ -350,6 +355,9 @@ class MainActivity : AppCompatActivity() {
             }
             val found = UrlPolicy.normalizeUsername(value)
             if (found != null && found != username) saveUsername(found)
+            val now = System.currentTimeMillis()
+            // Only a tap's lookup (which may also ask Instagram) counts as a miss.
+            if (found != null) health.worked(Feature.USERNAME, now) else if (mayFetch) health.missed(Feature.USERNAME, now)
             done(found ?: username)
         }
     }
@@ -370,9 +378,15 @@ class MainActivity : AppCompatActivity() {
     private fun showMenu() {
         val name = username?.let { getString(R.string.menu_username, it) }
             ?: getString(R.string.menu_username_unset)
+        val updates = getString(if (updatesOn()) R.string.menu_updates_on else R.string.menu_updates_off)
         AlertDialog.Builder(this)
-            .setItems(arrayOf(getString(R.string.menu_settings), name)) { _, which ->
-                if (which == 0) webView.loadUrl(UrlPolicy.SETTINGS) else askUsername(then = null)
+            .setItems(arrayOf(getString(R.string.menu_settings), name, getString(R.string.menu_health), updates)) { _, which ->
+                when (which) {
+                    0 -> webView.loadUrl(UrlPolicy.SETTINGS)
+                    1 -> askUsername(then = null)
+                    2 -> showHealth()
+                    else -> setUpdates(!updatesOn())
+                }
             }
             .show()
     }
@@ -547,12 +561,19 @@ class MainActivity : AppCompatActivity() {
             val notice = when (outcome) {
                 is FollowCheck.Outcome.Done -> {
                     if (u != null && u == username) store()?.saveCheck(outcome.snapshot)
+                    health.worked(Feature.FOLLOW_CHECK, System.currentTimeMillis())
                     null
                 }
-                FollowCheck.Outcome.NoCounts -> getString(R.string.insights_no_counts)
+                FollowCheck.Outcome.NoCounts -> {
+                    health.missed(Feature.FOLLOW_CHECK, System.currentTimeMillis())
+                    getString(R.string.insights_no_counts)
+                }
                 FollowCheck.Outcome.Limited -> getString(R.string.insights_limited)
                 FollowCheck.Outcome.Cancelled -> getString(R.string.insights_cancelled)
-                is FollowCheck.Outcome.Failed -> getString(R.string.insights_failed)
+                is FollowCheck.Outcome.Failed -> {
+                    health.missed(Feature.FOLLOW_CHECK, System.currentTimeMillis())
+                    getString(R.string.insights_failed)
+                }
             }
             if (!isFinishing && !isDestroyed) showInsights(notice) else updateBar()
         }
@@ -579,17 +600,152 @@ class MainActivity : AppCompatActivity() {
     private val harvestTick = object : Runnable {
         override fun run() {
             handler.postDelayed(this, HARVEST_MS)
-            val u = username ?: return
-            if (UrlPolicy.decide(currentUrl, currentUrl, u) != UrlPolicy.Decision.ALLOW) return
+            val url = currentUrl
+            if (!UrlPolicy.isInstagram(url) || UrlPolicy.decide(url, url, username) != UrlPolicy.Decision.ALLOW) return
+            val u = username
+            val arg = if (u != null) "'$u'" else "null" // a validated username, safe to embed
             webView.evaluateJavascript(
-                "window.__instadm && window.__instadm.harvest ? window.__instadm.harvest('$u') : null",
+                "(function(){var d=window.__instadm;if(!d||!d.health)return null;" +
+                    "return JSON.stringify({health:d.health(),harvest:($arg&&d.harvest)?d.harvest($arg):null})})()",
             ) { raw ->
-                if (u != username) return@evaluateJavascript
-                val json = try { if (raw != null && raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else null } catch (_: Exception) { null }
-                noteHarvestStats(json)
-                if (store()?.harvest(json) == true && insightsPanel.visibility == View.VISIBLE) renderInsights(lastNotice)
+                val now = System.currentTimeMillis()
+                val outer = try {
+                    if (raw != null && raw.startsWith("\"")) JSONObject(JSONArray("[$raw]").getString(0)) else null
+                } catch (_: Exception) { null }
+                if (outer == null) {
+                    health.missed(Feature.SCRIPT, now) // on Instagram, but the page script isn't there
+                } else {
+                    outer.optJSONObject("health")?.let { health.notePage(now, it, lastPageHealth); lastPageHealth = it }
+                    val json = if (outer.isNull("harvest")) null else outer.optString("harvest")
+                    if (json != null && u != null && u == username) {
+                        try { health.noteHarvest(now, JSONObject(json)) } catch (_: Exception) {}
+                        noteHarvestStats(json)
+                        if (store()?.harvest(json) == true && insightsPanel.visibility == View.VISIBLE) renderInsights(lastNotice)
+                    }
+                }
+                saveHealth()
             }
         }
+    }
+
+    // ---- App health: when each part last worked (see Health) ---------------
+
+    private lateinit var health: Health
+    private var lastPageHealth: JSONObject? = null
+
+    private fun saveHealth() {
+        if (health.dirty) prefs().edit { putString(KEY_HEALTH, health.toJson()) }
+    }
+
+    private val healthLabels = mapOf(
+        Feature.SCRIPT to R.string.health_script,
+        Feature.TAB_BAR to R.string.health_tabbar,
+        Feature.BANNERS to R.string.health_banners,
+        Feature.USERNAME to R.string.health_username,
+        Feature.REEL_LOCK to R.string.health_reellock,
+        Feature.SPEED to R.string.health_speed,
+        Feature.BACK_CLOSE to R.string.health_backclose,
+        Feature.STORIES to R.string.health_stories,
+        Feature.SHARED_ITEMS to R.string.health_shared,
+        Feature.INBOX_READER to R.string.health_inbox,
+        Feature.GRID_READER to R.string.health_grid,
+        Feature.POST_READER to R.string.health_post,
+        Feature.LIKES_READER to R.string.health_likes,
+        Feature.FOLLOW_CHECK to R.string.health_followcheck,
+    )
+
+    private fun ago(t: Long): CharSequence =
+        DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+
+    /** The App health text: versions, then one line per part. No names, no messages. */
+    private fun healthReport(): String {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val webViewVersion = WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "?"
+        val early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        val lines = mutableListOf(
+            getString(
+                R.string.health_header, info.versionName, PackageInfoCompat.getLongVersionCode(info),
+                android.os.Build.VERSION.RELEASE, webViewVersion,
+                getString(if (early) R.string.health_yes else R.string.health_no),
+            ),
+            "",
+        )
+        Feature.entries.forEach { f ->
+            val r = health.record(f)
+            val label = getString(healthLabels.getValue(f))
+            lines += when (health.state(f)) {
+                Health.State.SUSPECT -> "⚠ " + getString(
+                    R.string.health_suspect, label,
+                    if (r.worked > 0) getString(R.string.health_last_worked, ago(r.worked)) else getString(R.string.health_never_worked),
+                )
+                Health.State.WORKING -> "✓ " + getString(R.string.health_working, label, ago(r.worked))
+                Health.State.NOT_SEEN -> "· " + getString(R.string.health_not_seen, label)
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun showHealth() {
+        val report = healthReport()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.health_title)
+            .setMessage(report + "\n\n" + getString(R.string.health_footer))
+            .setPositiveButton(R.string.health_copy) { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("InstaDM health", report))
+                Toast.makeText(this, R.string.health_copied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.health_close, null)
+            .show()
+    }
+
+    // ---- Update notice (optional, off by default; see UpdateCheck) ---------
+
+    private fun installedVersion(): Long =
+        PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+
+    private fun updatesOn() = prefs().getBoolean(KEY_UPDATES, false)
+
+    private fun setUpdates(on: Boolean) {
+        prefs().edit { putBoolean(KEY_UPDATES, on); remove(KEY_UPDATE_CHECKED) }
+        if (on) checkForUpdate(manual = true)
+        else Toast.makeText(this, R.string.update_turned_off, Toast.LENGTH_SHORT).show()
+    }
+
+    /** At most once a day on its own; [manual] checks now and says if there's nothing new. */
+    private fun checkForUpdate(manual: Boolean) {
+        if (!updatesOn()) return
+        val now = System.currentTimeMillis()
+        if (!manual && now - prefs().getLong(KEY_UPDATE_CHECKED, 0) < DateUtils.DAY_IN_MILLIS) return
+        val installed = installedVersion()
+        Thread {
+            val json = UpdateCheck.fetch()
+            val update = json?.let { UpdateCheck.newer(it, installed) }
+            handler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (json != null) prefs().edit { putLong(KEY_UPDATE_CHECKED, now) }
+                when {
+                    update != null && (manual || update.versionCode != prefs().getLong(KEY_UPDATE_DISMISSED, 0)) ->
+                        showUpdate(update)
+                    manual -> Toast.makeText(
+                        this,
+                        if (json == null) R.string.update_offline else R.string.update_none,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdate(update: UpdateCheck.Update) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.update_title)
+            .setMessage(getString(R.string.update_message, update.title))
+            .setPositiveButton(R.string.update_download) { _, _ -> openInBrowser(Uri.parse(update.apkUrl)) }
+            .setNegativeButton(R.string.update_later) { _, _ ->
+                prefs().edit { putLong(KEY_UPDATE_DISMISSED, update.versionCode) }
+            }
+            .show()
     }
 
     /** Running counts of how the page's reading went, for "What InstaDM has read". */
@@ -677,6 +833,10 @@ class MainActivity : AppCompatActivity() {
                     if (UrlPolicy.isLogout(url)) saveUsername(null)
                     currentUrl = url
                     noteTabEntry(view, url)
+                    when {
+                        UrlPolicy.isStory(url) -> health.worked(Feature.STORIES, System.currentTimeMillis())
+                        UrlPolicy.isSharedItem(url) -> health.worked(Feature.SHARED_ITEMS, System.currentTimeMillis())
+                    }
                     if (UrlPolicy.isSafeReturn(url, username)) returnUrl = url
                     updateBar()
                     // On the inbox, quietly check who's logged in (no network),
@@ -693,6 +853,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            lastPageHealth = null // the page's counters start again
             when (decide(url)) {
                 UrlPolicy.Decision.ALLOW -> if (UrlPolicy.isLogout(url)) saveUsername(null)
                 UrlPolicy.Decision.BLOCK -> { view.stopLoading(); if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
@@ -763,11 +924,17 @@ class MainActivity : AppCompatActivity() {
             "window.__instadm && window.__instadm.closeOverlay ? window.__instadm.closeOverlay($dialogsOnly) : 'none'",
         ) { result ->
             when (result?.trim('"')) {
-                "closed" -> Unit
+                "closed" -> health.worked(Feature.BACK_CLOSE, System.currentTimeMillis())
                 // Escape was sent; if the viewer is still there, it didn't work.
                 "escape" -> handler.postDelayed({
                     webView.evaluateJavascript("!!(window.__instadm && window.__instadm.overlayOpen($dialogsOnly))") { open ->
-                        if (open == "true") goBackAPage()
+                        val now = System.currentTimeMillis()
+                        if (open == "true") {
+                            health.missed(Feature.BACK_CLOSE, now)
+                            goBackAPage()
+                        } else {
+                            health.worked(Feature.BACK_CLOSE, now)
+                        }
                     }
                 }, 250)
                 else -> goBackAPage()
@@ -857,11 +1024,13 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         handler.removeCallbacks(harvestTick)
         handler.postDelayed(harvestTick, HARVEST_MS)
+        checkForUpdate(manual = false)
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(harvestTick)
+        saveHealth()
         // A check survives the app going to the background or the screen
         // turning off: you carry on scrolling where you left off.
         CookieManager.getInstance().flush() // keep you logged in
@@ -881,6 +1050,10 @@ class MainActivity : AppCompatActivity() {
         const val PREFS = "instadm"
         const val HARVEST_MS = 2_500L
         const val KEY_USERNAME = "username"
+        const val KEY_HEALTH = "health"
+        const val KEY_UPDATES = "updateNotice"
+        const val KEY_UPDATE_CHECKED = "updateCheckedAt"
+        const val KEY_UPDATE_DISMISSED = "updateDismissed"
         const val STATE_TAB_INDEX = "tabEntryIndex"
         const val STATE_TAB_URL = "tabEntryUrl"
         /** Left over from the once-a-day limit of earlier builds; cleared on start. */

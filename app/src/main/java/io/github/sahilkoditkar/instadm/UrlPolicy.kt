@@ -176,6 +176,9 @@ object UrlPolicy {
 
     private fun isDirectPath(path: String): Boolean = path == "/direct" || path.startsWith("/direct/")
 
+    /** A page on Instagram's own site (where the page script runs). */
+    fun isInstagram(url: String?): Boolean = instagramPath(url) != null
+
     /** The path of an Instagram https URL, or null for anything else. */
     private fun instagramPath(url: String?): String? {
         if (url.isNullOrBlank()) return null

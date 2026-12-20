@@ -15,6 +15,7 @@
  *    dates, likes and likers, for the app's Insights screen.
  * 7. Hold the left or right side of a full-screen reel to play it at 2x.
  * 8. Back closes a reel viewer or pop-up before leaving the page under it.
+ * 9. Reports what worked, for the app's App health screen (counts only).
  *
  * Banner detection is deliberately cautious. It only acts on text that is
  * inside an element pinned to the screen (position fixed/sticky) or a dialog,
@@ -29,7 +30,7 @@
   'use strict';
   if (window.__instadm) return;
   // Counters, readable from devtools/tests: what the script did and what it cost.
-  window.__instadm = { hidden: 0, dismissed: 0, scans: 0, scanMs: 0, maxScanMs: 0 };
+  window.__instadm = { hidden: 0, dismissed: 0, tabBarsHidden: 0, scans: 0, scanMs: 0, maxScanMs: 0 };
 
   var HIDE_CSS =
     'a[href="/"], a[href="/explore/"], a[href^="/explore/"],' +
@@ -240,7 +241,11 @@
     for (var i = 0; i < links.length; i++) {
       if (links[i].closest('[data-instadm-hidden]')) continue;
       var bar = tabBarFor(links[i]);
-      if (bar) { bar.setAttribute('data-instadm-tabbar', ''); hide(bar); }
+      if (bar) {
+        bar.setAttribute('data-instadm-tabbar', '');
+        if (!bar.hasAttribute('data-instadm-hidden')) window.__instadm.tabBarsHidden++;
+        hide(bar);
+      }
     }
   }
 
@@ -978,6 +983,19 @@
       }
     }, { capture: true });
   });
+
+  // ---- Health: what worked on this page, for the app's App health screen ----
+  // Counts only, since this page loaded. The app compares them tick by tick.
+  window.__instadm.health = function () {
+    var d = window.__instadm;
+    return {
+      tabLinks: document.querySelectorAll(TAB_LINKS).length,
+      tabBar: document.querySelectorAll('[data-instadm-tabbar]').length,
+      removed: d.hidden - d.tabBarsHidden + d.dismissed,
+      reelSwipesBlocked: d.reelSwipesBlocked || 0,
+      speedHolds: d.speedHolds || 0,
+    };
+  };
 
   // The follower / following counts on your profile page ("1,234 followers"),
   // so the app can refuse big lists and knows when one is complete. -1 when

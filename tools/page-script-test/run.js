@@ -26,8 +26,13 @@ const fs = require('fs');
     const ok = got === want; if (!ok) fail++;
     console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: want ${want}, got ${got}`);
   }
-  // Username detection: from Instagram's own Profile button only.
   const check = (name, ok) => { if (!ok) fail++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
+  // App health counters: tab bar found and hidden, banners counted apart from it.
+  const h = await page.evaluate(() => window.__instadm.health());
+  check(`health: tab bar seen and hidden ${JSON.stringify(h)}`, h.tabLinks >= 2 && h.tabBar >= 1);
+  check('health: banners counted without the tab bar', h.removed >= 1 &&
+    h.removed === (await page.evaluate(() => window.__instadm.hidden - window.__instadm.tabBarsHidden + window.__instadm.dismissed)));
+  // Username detection: from Instagram's own Profile button only.
   check('username from nav', await page.evaluate(() => window.__instadm.findUsername(false)) === 'me');
   // Two different "Profile" buttons: don't guess.
   await page.evaluate(() => { const n = document.querySelector('nav'); const a = document.createElement('a'); a.href = '/other/'; a.setAttribute('href', '/other/'); a.textContent = 'Profile'; n.appendChild(a); });

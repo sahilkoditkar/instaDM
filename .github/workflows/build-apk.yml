@@ -80,8 +80,13 @@ jobs:
         if: env.KEYSTORE_B64 != '' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+        # The app's optional update notice reads the versionCode line.
         run: |
+          code=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging InstaDM.apk \
+            | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
           gh release create "build-$GITHUB_RUN_NUMBER" InstaDM.apk \
             --target "$GITHUB_SHA" \
             --title "InstaDM build $GITHUB_RUN_NUMBER" \
-            --notes "$(git log -1 --format=%s)"
+            --notes "$(git log -1 --format=%s)
+
+          versionCode: $code"

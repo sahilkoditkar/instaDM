@@ -104,6 +104,20 @@ or list you came from. Highlights open one at a time.
    the list.
 5. With nothing to retrace, Back goes to Messages.
 
+**App health:** long-press Profile → *App health* shows when each part of the app last
+worked: the page script, hiding Instagram's tab bar, removing banners, finding your
+username, the reel lock, 2× speed, Back closing a reel, stories, shared posts, and each
+Insights reader. A part that was on the right page and found nothing about 12 times in a
+row (half a minute) is marked *may have stopped working*, which usually means Instagram
+changed its website. *Copy report* copies the list with app, Android and WebView versions,
+and no names or messages, to paste when asking for a fix. Kept on the phone only.
+
+**Update notice (optional, off by default):** long-press Profile → *Update notice*. When
+on, the app asks GitHub at most once a day for the newest release of this repository and,
+if it's newer than the one installed, offers to download it. Install it over the current
+app: you stay logged in. It's the app's only request to anywhere but Instagram, and it
+sends nothing about you (GitHub sees an ordinary request from your phone).
+
 **2× speed:** hold the left or right side of a full-screen reel to play it at double speed,
 as in Instagram's app; let go to return to normal. A tap still does what Instagram does.
 
@@ -120,7 +134,9 @@ turned off if your phone's "Remove animations" setting is on.
 ## Permissions
 
 Only **Internet**. No accessibility, notifications, contacts, storage, camera or microphone.
-Your login stays in the app's own WebView cookies, on the phone.
+Your login stays in the app's own WebView cookies, on the phone. The app talks only to
+Instagram, plus GitHub if you turn on the update notice (below). There is no server and
+no analytics.
 
 ## Limits
 
