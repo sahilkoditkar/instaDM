@@ -107,6 +107,8 @@ or list you came from. Highlights open one at a time.
 
 1. Something open on top closes first: a reel playing over a chat or a pop-up closes with
    Instagram's own Close button, and you stay in the chat.
+   A post or reel opened from a chat as a page of its own goes back to that chat, even
+   when Instagram has put it in the chat's place in the history.
 2. Messages (the chat list) is home: Back there closes the app, wherever you were before.
 3. Tabs don't pile up: Back from Profile or Insights goes to Messages, not to the tab you
    were on before.

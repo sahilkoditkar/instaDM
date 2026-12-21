@@ -686,6 +686,11 @@ class MainActivity : AppCompatActivity() {
                 Health.State.NOT_SEEN -> "· " + getString(R.string.health_not_seen, label)
             }
         }
+        if (backLog.isNotEmpty()) {
+            lines += ""
+            lines += getString(R.string.health_back_log)
+            lines += backLog
+        }
         return lines.joinToString("\n")
     }
 
@@ -950,7 +955,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun closeOverlayOrGoBack() {
         // A story is its own page and Back from it already works: leave it be.
-        if (UrlPolicy.isStory(currentUrl)) return goBackAPage()
+        if (UrlPolicy.isStory(currentUrl)) return goBackAPage("story")
         // On a post or reel page the video is the page, not something on top
         // of it, so only a pop-up (e.g. the likes list) is closed there.
         val dialogsOnly = UrlPolicy.isSharedItem(currentUrl)
@@ -958,31 +963,106 @@ class MainActivity : AppCompatActivity() {
             "window.__instadm && window.__instadm.closeOverlay ? window.__instadm.closeOverlay($dialogsOnly) : 'none'",
         ) { result ->
             when (result?.trim('"')) {
-                "closed" -> health.worked(Feature.BACK_CLOSE, System.currentTimeMillis())
+                "closed" -> {
+                    logBack("${pageKind(currentUrl)}: closed the viewer or pop-up")
+                    health.worked(Feature.BACK_CLOSE, System.currentTimeMillis())
+                }
                 // Escape was sent; if the viewer is still there, it didn't work.
                 "escape" -> handler.postDelayed({
                     webView.evaluateJavascript("!!(window.__instadm && window.__instadm.overlayOpen($dialogsOnly))") { open ->
                         val now = System.currentTimeMillis()
-                        if (open == "true") {
-                            health.missed(Feature.BACK_CLOSE, now)
-                            goBackAPage()
-                        } else {
-                            health.worked(Feature.BACK_CLOSE, now)
+                        when {
+                            open != "true" -> {
+                                logBack("${pageKind(currentUrl)}: Escape closed the viewer")
+                                health.worked(Feature.BACK_CLOSE, now)
+                            }
+                            // A viewer over a chat that won't close: show the chat
+                            // again rather than leave it.
+                            isChat(currentUrl) -> {
+                                logBack("chat: viewer wouldn't close, reloaded the chat")
+                                health.missed(Feature.BACK_CLOSE, now)
+                                webView.evaluateJavascript("location.reload()", null)
+                            }
+                            else -> {
+                                health.missed(Feature.BACK_CLOSE, now)
+                                goBackAPage("viewer wouldn't close")
+                            }
                         }
                     }
                 }, 250)
-                else -> goBackAPage()
+                else -> goBackAPage(if (dialogsOnly) "nothing on top" else "nothing open")
             }
         }
     }
 
     /** Back with nothing open on top: see [BackRules]. */
-    private fun goBackAPage() {
-        when (BackRules.decide(isInbox(currentUrl), onTabEntry(), webView.canGoBack())) {
+    private fun goBackAPage(why: String = "") {
+        if (backToChatFromItem(why)) return
+        val action = BackRules.decide(isInbox(currentUrl), onTabEntry(), webView.canGoBack())
+        val list = webView.copyBackForwardList()
+        val prev = if (list.currentIndex > 0) pageKind(list.getItemAtIndex(list.currentIndex - 1)?.url) else "none"
+        logBack("${pageKind(currentUrl)} ($why; before it: $prev): ${action.name.lowercase()}")
+        when (action) {
             BackRules.Action.CLOSE_APP -> finish()
             BackRules.Action.TO_INBOX -> goTo(UrlPolicy.Tab.MESSAGES, "/direct/inbox/")
             BackRules.Action.GO_BACK -> webView.goBack()
         }
+    }
+
+    /**
+     * Back from a post or reel you opened in a chat goes to that chat. Usually
+     * it's the page just before; but Instagram can put the post in the chat's
+     * place in the history, and then going back a page would skip the chat
+     * and land on the chat list. In that case the chat replaces the post.
+     */
+    private fun backToChatFromItem(why: String): Boolean {
+        if (!UrlPolicy.isSharedItem(currentUrl) || UrlPolicy.isStory(currentUrl)) return false
+        val chat = returnUrl?.takeIf { isChat(it) } ?: return false
+        val list = webView.copyBackForwardList()
+        var i = list.currentIndex - 1
+        // Step over the same post's other pages (its comments, its likes).
+        while (i >= 0 && UrlPolicy.isSharedItem(list.getItemAtIndex(i)?.url)) i--
+        if (i >= 0 && samePage(list.getItemAtIndex(i)?.url, chat)) {
+            logBack("post or reel ($why): back to the chat, ${list.currentIndex - i} back")
+            webView.goBackOrForward(i - list.currentIndex)
+        } else {
+            val before = if (i >= 0) pageKind(list.getItemAtIndex(i)?.url) else "none"
+            logBack("post or reel ($why; before it: $before): chat put back in its place")
+            webView.evaluateJavascript("location.replace(${JSONObject.quote(chat)})", null)
+        }
+        return true
+    }
+
+    private fun isChat(url: String?) = url != null && UrlPolicy.isDirect(url) && !isInbox(url) &&
+        UrlPolicy.tabFor(url, username) == null
+
+    private fun samePage(a: String?, b: String?): Boolean {
+        fun key(u: String?) = u?.let { Uri.parse(it).path?.trimEnd('/') }
+        return a != null && key(a) == key(b)
+    }
+
+    // ---- What Back did lately, for the App health report (kinds of page only) ----
+
+    private val backLog = ArrayDeque<String>()
+
+    private fun logBack(text: String) {
+        if (backLog.size >= 8) backLog.removeFirst()
+        val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        backLog.addLast("$t $text")
+    }
+
+    /** What kind of page a URL is, without who or which: for the Back log. */
+    private fun pageKind(url: String?): String = when {
+        url == null -> "none"
+        isInbox(url) -> "chat list"
+        isChat(url) -> "chat"
+        UrlPolicy.isDirect(url) -> "requests"
+        UrlPolicy.isStory(url) -> "story"
+        UrlPolicy.isSharedItem(url) -> "post or reel"
+        UrlPolicy.tabFor(url, username) == UrlPolicy.Tab.PROFILE -> "your profile"
+        UrlPolicy.profileUser(url) != null -> "a profile"
+        UrlPolicy.isInstagram(url) -> "another Instagram page"
+        else -> "other"
     }
 
     /** Remembers the entry a tab tap landed on (the tab's own page). */

@@ -108,6 +108,7 @@
     <string name="health_never_worked">hasn\'t worked yet</string>
     <string name="health_footer">\"Not seen yet\" only means you haven\'t used that part yet. \"May have stopped working\" means it was on the right page and found nothing, which usually means Instagram changed its website. Copy the report to share it when asking for a fix. It has no names or messages.</string>
     <string name="health_copy">Copy report</string>
+    <string name="health_back_log">Last Back presses (kinds of page only):</string>
     <string name="health_copied">Report copied</string>
     <string name="health_close">Close</string>
     <string name="health_script">Page script (runs the parts below)</string>
