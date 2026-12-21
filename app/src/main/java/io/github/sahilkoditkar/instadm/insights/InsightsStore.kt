@@ -21,6 +21,8 @@ class InsightsStore(dir: File, private val user: String) {
         private set
     var timeline: Timeline = Timeline.fromJson(read(file("timeline")))
         private set
+    var stories: StoryLog = StoryLog.fromJson(read(file("stories")))
+        private set
 
     fun current(): Snapshot? = Snapshot.fromJson(read(currentFile))
     fun previous(): Snapshot? = Snapshot.fromJson(read(previousFile))
@@ -71,6 +73,16 @@ class InsightsStore(dir: File, private val user: String) {
             if (code != null) p = p.mergeLikers(code, Snapshot.names(l.optJSONArray("names")))
         }
         if (p != posts) { posts = p; write(file("posts"), posts.toJson()); changed = true }
+        o.optJSONObject("story")?.let { st ->
+            val next = stories.merge(
+                st.optString("id"),
+                date = st.optString("date").takeIf { !st.isNull("date") && PostLog.DATE.matches(it) },
+                count = if (st.isNull("count")) null else st.optInt("count").takeIf { it >= 0 },
+                viewers = Snapshot.names(st.optJSONArray("viewers")),
+                now = System.currentTimeMillis(),
+            )
+            if (next != stories) { stories = next; write(file("stories"), stories.toJson()); changed = true }
+        }
         return changed
     }
 

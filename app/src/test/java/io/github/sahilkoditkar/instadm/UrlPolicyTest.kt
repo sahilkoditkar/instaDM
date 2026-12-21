@@ -140,11 +140,14 @@ class UrlPolicyTest {
     }
 
     @Test
-    fun feedsAndProfilesStayBlockedEvenFromAChat() {
+    fun feedsStayBlockedEvenFromAChat() {
         assertFrom(Decision.BLOCK, "https://www.instagram.com/reels/", chat)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/reels/audio/123/", chat)
         assertFrom(Decision.BLOCK, "https://www.instagram.com/explore/", chat)
-        assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/", chat)
+        // A profile's main page opens one hop from a chat (see oneHopProfilesFromChatsAndYourListsOnly);
+        // its Reels tab doesn't.
+        assertFrom(Decision.ALLOW, "https://www.instagram.com/someone/", chat)
+        assertFrom(Decision.BLOCK, "https://www.instagram.com/someone/reels/", chat)
         assertFrom(Decision.TO_INBOX, "https://www.instagram.com/", chat)
     }
 
@@ -315,5 +318,56 @@ class UrlPolicyTest {
         assertEquals(false, UrlPolicy.isSharedItem("$ig/direct/t/123/"))
         assertEquals(false, UrlPolicy.isSharedItem(UrlPolicy.INBOX))
         assertEquals(false, UrlPolicy.isSharedItem(null))
+    }
+
+    @Test
+    fun oneHopProfilesFromChatsAndYourListsOnly() {
+        val ig = "https://www.instagram.com"
+        val me = "my.name_1"
+        val chat = "$ig/direct/t/123/"
+        val alex = "$ig/alex/"
+        // From a chat, or your own followers / following list.
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(alex, chat, me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(alex, "$ig/$me/followers/", me))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(alex, "$ig/$me/following/", me))
+        // Not from anywhere else: your profile, a post, another profile, nowhere.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(alex, "$ig/$me/", me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(alex, "$ig/p/C1abcDEF/", me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(alex, "$ig/sam/", me, hop = "sam"))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(alex, null, me))
+        // Someone else's lists stay blocked.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/alex/followers/", chat, me))
+        // Instagram's own pages are never "a profile".
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/explore/", chat, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/reels/", chat, me))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/popular/", chat, me))
+    }
+
+    @Test
+    fun onTheOpenedProfilePostsAndStoriesOpenOneAtATime() {
+        val ig = "https://www.instagram.com"
+        val me = "my.name_1"
+        val alex = "$ig/alex/"
+        val post = "$ig/alex/p/C1abcDEF/"
+        // Its posts, its story ring, a highlight.
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(post, alex, me, hop = "alex"))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/stories/alex/", alex, me, hop = "alex"))
+        assertEquals(Decision.ALLOW, UrlPolicy.decide("$ig/stories/highlights/17900/", alex, me, hop = "alex"))
+        // Back to the profile from its post.
+        assertEquals(Decision.ALLOW, UrlPolicy.decide(alex, post, me, hop = "alex"))
+        // From the post, nothing else: no next post, no other profile.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/p/Z9zzzZZZ/", post, me, hop = "alex"))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/sam/", post, me, hop = "alex"))
+        // From the profile: not its Reels tab, its lists, or other profiles.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/alex/reels/", alex, me, hop = "alex"))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/alex/following/", alex, me, hop = "alex"))
+        assertEquals(Decision.BLOCK, UrlPolicy.decide("$ig/sam/", alex, me, hop = "alex"))
+        // Without the open profile, its posts don't open from a profile page.
+        assertEquals(Decision.BLOCK, UrlPolicy.decide(post, alex, me))
+        // The open profile is a safe place to come back to.
+        assertEquals(true, UrlPolicy.isSafeReturn(alex, me, hop = "alex"))
+        assertEquals(false, UrlPolicy.isSafeReturn(alex, me))
+        assertEquals("alex", UrlPolicy.profileUser(alex))
+        assertEquals(null, UrlPolicy.profileUser("$ig/alex/reels/"))
     }
 }

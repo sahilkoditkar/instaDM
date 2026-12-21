@@ -46,6 +46,16 @@ const PAGES = {
     <div><a href="/ann/">ann</a></div><div><a href="/bob/">bob</a></div><div><a href="/me/">me</a></div></main>`),
   '/p/AAAA2/': page(`<main><article><header><a href="/me/">me</a></header><span>9 likes</span></article></main>
     <div role="dialog"><h2>Likes</h2><a href="/cat/">cat</a><a href="/dan/">dan</a></div>`),
+  // Your own story with its viewer list open, someone else's story, and a
+  // viewer list on its own page.
+  '/stories/me/3500000000000000001/': page(`<header><a href="/me/">me</a><time datetime="2026-12-20T09:00:00Z">9h</time></header>
+    <video style="width:100%;height:60vh"></video><div><span>Seen by 87</span></div>
+    <div role="dialog"><h2>Viewers</h2><div><a href="/ann/">ann</a></div><div><a href="/bob/">bob</a></div>
+      <div><a href="/me/">me</a></div></div>`),
+  '/stories/me/3500000000000000002/': page(`<header><a href="/me/">me</a></header><span>Seen by 12</span>`),
+  '/stories/me/3500000000000000003/viewers/': page(`<main><h1>Viewers</h1><a href="/cat/">cat</a><a href="/dan/">dan</a></main>`),
+  '/stories/other.person/3500000000000000009/': page(`<header><a href="/other.person/">other.person</a></header>
+    <span>Seen by 5</span><div role="dialog"><h2>Viewers</h2><a href="/zed/">zed</a></div>`),
   '/reel/RRRR1/': page(`<div id="viewer" style="position:fixed;inset:0;background:#000">
     <video id="v" style="width:100%;height:100%" muted playsinline></video></div>
     <script>window.clicks = 0; document.getElementById('v').addEventListener('click', function () { window.clicks++; });</script>`),
@@ -121,6 +131,23 @@ const PAGES = {
     pg = await open('/p/AAAA2/');
     h = await harvest(pg);
     check('likes pop-up over a post', h.likers && h.likers.code === 'AAAA2' && h.likers.names.sort().join() === 'cat,dan', JSON.stringify(h.likers));
+    await pg.close();
+    pg = await open('/stories/me/3500000000000000001/');
+    h = await harvest(pg);
+    check('your story: count, date and viewers, not you', h.page === 'story' && h.story && h.story.id === '3500000000000000001' &&
+      h.story.count === 87 && h.story.date === '2026-12-20' && h.story.listOpen && h.story.viewers.sort().join() === 'ann,bob', JSON.stringify(h.story));
+    await pg.close();
+    pg = await open('/stories/me/3500000000000000002/');
+    h = await harvest(pg);
+    check('your story without the list open: count only', h.story && h.story.count === 12 && !h.story.listOpen && h.story.viewers.length === 0, JSON.stringify(h.story));
+    await pg.close();
+    pg = await open('/stories/me/3500000000000000003/viewers/');
+    h = await harvest(pg);
+    check('viewer list on its own page', h.story && h.story.listOpen && h.story.viewers.sort().join() === 'cat,dan', JSON.stringify(h.story));
+    await pg.close();
+    pg = await open('/stories/other.person/3500000000000000009/');
+    h = await harvest(pg);
+    check("someone else's story isn't read", !h.story && h.page === null, JSON.stringify(h));
     await pg.close();
   }
   // Pages that aren't read

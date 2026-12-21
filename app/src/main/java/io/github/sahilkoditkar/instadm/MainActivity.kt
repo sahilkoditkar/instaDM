@@ -491,9 +491,11 @@ class MainActivity : AppCompatActivity() {
                 drifting = DmInsights.drifting(dms, now),
                 timeline = timeline,
                 posts = posts,
+                stories = st?.stories ?: io.github.sahilkoditkar.instadm.insights.StoryLog(),
+                dms = dms,
                 followers = current?.takeIf { it.followersComplete }?.followers,
                 chatsTracked = dms.threads.size,
-                diagnostics = diagnostics(dms, posts),
+                diagnostics = diagnostics(dms, posts, st?.stories),
                 now = now,
             ),
         )
@@ -601,7 +603,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             handler.postDelayed(this, HARVEST_MS)
             val url = currentUrl
-            if (!UrlPolicy.isInstagram(url) || UrlPolicy.decide(url, url, username) != UrlPolicy.Decision.ALLOW) return
+            if (!UrlPolicy.isInstagram(url) || UrlPolicy.decide(url, url, username, hopProfile) != UrlPolicy.Decision.ALLOW) return
             val u = username
             val arg = if (u != null) "'$u'" else "null" // a validated username, safe to embed
             webView.evaluateJavascript(
@@ -647,6 +649,8 @@ class MainActivity : AppCompatActivity() {
         Feature.BACK_CLOSE to R.string.health_backclose,
         Feature.STORIES to R.string.health_stories,
         Feature.SHARED_ITEMS to R.string.health_shared,
+        Feature.HOP_PROFILES to R.string.health_hop,
+        Feature.STORY_VIEWERS to R.string.health_storyviewers,
         Feature.INBOX_READER to R.string.health_inbox,
         Feature.GRID_READER to R.string.health_grid,
         Feature.POST_READER to R.string.health_post,
@@ -757,13 +761,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Counts only (no names), so it can be copied and shared to debug a reading. */
-    private fun diagnostics(dms: DmHistory, posts: PostLog): String {
+    private fun diagnostics(dms: DmHistory, posts: PostLog, stories: io.github.sahilkoditkar.instadm.insights.StoryLog?): String {
         val p = posts.posts.values
         return listOf(
             "chats: ${dms.threads.size} (with username ${dms.threads.values.count { it.user != null }}, " +
                 "multi-day ${dms.threads.values.count { it.days.size > 1 }})",
             "posts: ${p.size} (dated ${p.count { it.date != null }}, with likes ${p.count { it.likes != null }}, " +
                 "with comments ${p.count { it.comments != null }}, likes lists ${p.count { it.likers.isNotEmpty() }})",
+            "stories: ${stories?.stories?.size ?: 0} (with viewer lists ${stories?.stories?.values?.count { it.viewers.isNotEmpty() } ?: 0}, " +
+                "with counts ${stories?.stories?.values?.count { it.count != null } ?: 0})",
             "this session: " + (harvestTotals.entries.sortedBy { it.key }.joinToString(", ") { "${it.key} ${it.value}" }
                 .ifEmpty { "nothing read yet" }) + (lastHarvestPage?.let { "; last page $it" } ?: ""),
         ).joinToString("\n")
@@ -807,7 +813,25 @@ class MainActivity : AppCompatActivity() {
     /** Used on old WebViews without document-start scripts: injected after each load. */
     private var pendingFallbackJs: String? = null
 
-    private fun decide(url: String?) = UrlPolicy.decide(url, currentUrl, username)
+    private fun decide(url: String?) = UrlPolicy.decide(url, currentUrl, username, hopProfile)
+
+    /**
+     * Someone else's profile you opened from a chat or your followers or
+     * following list: you can come back to it from one of its posts or
+     * stories. Forgotten once you're back in your chats or on your own pages.
+     */
+    private var hopProfile: String? = null
+
+    private fun noteHop(url: String?) {
+        val person = UrlPolicy.profileUser(url)
+        when {
+            person != null && person != username -> {
+                if (person != hopProfile) health.worked(Feature.HOP_PROFILES, System.currentTimeMillis())
+                hopProfile = person
+            }
+            UrlPolicy.isDirect(url) || UrlPolicy.tabFor(url, username) == UrlPolicy.Tab.PROFILE -> hopProfile = null
+        }
+    }
 
     private inner class PolicyClient : WebViewClient() {
 
@@ -833,11 +857,12 @@ class MainActivity : AppCompatActivity() {
                     if (UrlPolicy.isLogout(url)) saveUsername(null)
                     currentUrl = url
                     noteTabEntry(view, url)
+                    noteHop(url)
                     when {
                         UrlPolicy.isStory(url) -> health.worked(Feature.STORIES, System.currentTimeMillis())
                         UrlPolicy.isSharedItem(url) -> health.worked(Feature.SHARED_ITEMS, System.currentTimeMillis())
                     }
-                    if (UrlPolicy.isSafeReturn(url, username)) returnUrl = url
+                    if (UrlPolicy.isSafeReturn(url, username, hopProfile)) returnUrl = url
                     updateBar()
                     // On the inbox, quietly check who's logged in (no network),
                     // so the tabs already know before you tap them.
@@ -846,7 +871,16 @@ class MainActivity : AppCompatActivity() {
                         handler.postDelayed(refreshUsername, 1_500)
                     }
                 }
-                UrlPolicy.Decision.BLOCK -> { if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
+                UrlPolicy.Decision.BLOCK -> when {
+                    // On a profile you opened, a tap on their Reels tab, their
+                    // lists or another profile: just step back to the profile,
+                    // keeping the way back to your chat.
+                    hopProfile != null && UrlPolicy.profileUser(currentUrl) == hopProfile && view.canGoBack() -> {
+                        showBlocked()
+                        view.goBack()
+                    }
+                    else -> { if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
+                }
                 UrlPolicy.Decision.TO_INBOX, UrlPolicy.Decision.EXTERNAL,
                 UrlPolicy.Decision.IGNORE -> if (url != "about:blank") bounce(view, UrlPolicy.INBOX)
             }

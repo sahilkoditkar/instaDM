@@ -7,7 +7,7 @@
     <string name="tab_messages">Messages</string>
     <string name="tab_profile">Profile</string>
     <string name="username_title">Your Instagram username</string>
-    <string name="username_message">InstaDM couldn\'t see which account you\'re logged in as. Type your username once to open your profile. Everyone else\'s profile stays blocked.</string>
+    <string name="username_message">InstaDM couldn\'t see which account you\'re logged in as. Type your username once to open your profile.</string>
     <string name="menu_settings">Instagram settings</string>
     <string name="menu_username">Username: @%1$s (change)</string>
     <string name="menu_username_unset">Set your username</string>
@@ -119,6 +119,8 @@
     <string name="health_backclose">Back closes a reel or pop-up</string>
     <string name="health_stories">Stories from chats and lists</string>
     <string name="health_shared">Shared posts and reels</string>
+    <string name="health_hop">Profiles from chats and your lists</string>
+    <string name="health_storyviewers">Insights: who viewed your stories</string>
     <string name="health_inbox">Insights: reading your chat list</string>
     <string name="health_grid">Insights: reading your posts</string>
     <string name="health_post">Insights: likes and comments on your posts</string>
@@ -131,4 +133,18 @@
     <string name="update_none">You have the newest InstaDM.</string>
     <string name="update_offline">Couldn\'t reach GitHub to check for updates.</string>
     <string name="update_turned_off">Update notice turned off.</string>
+    <string name="insights_stories_title">Who views your stories</string>
+    <string name="insights_stories_empty">Open the viewer list on your own story (tap \"Seen by\" or \"Activity\" at the bottom) and scroll it. InstaDM notes who watched. Instagram keeps that list for about two days, so open it while it\'s there.</string>
+    <plurals name="insights_stories_summary">
+        <item quantity="one">From the viewer list of %1$d story you opened.</item>
+        <item quantity="other">From the viewer lists of %1$d stories you opened.</item>
+    </plurals>
+    <string name="insights_stories_views">Your last stories: about %1$d views each.</string>
+    <string name="insights_stories_views_vs">Your last 5 stories: about %1$d views each (the 5 before: %2$d).</string>
+    <string name="insights_stories_regulars">Watch nearly every story (%1$d)</string>
+    <string name="insights_stories_silent">Watch most stories but aren\'t in your chats lately (%1$d)</string>
+    <string name="insights_stories_stopped">Stopped watching lately (%1$d)</string>
+    <string name="insights_stories_row">@%1$s · %2$d of %3$d</string>
+    <string name="insights_stories_none">Nobody yet.</string>
+    <string name="insights_stories_more">Open the viewer lists of a few more stories to see who watches them all.</string>
 </resources>

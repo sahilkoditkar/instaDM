@@ -10,8 +10,11 @@ import java.net.URI
  *
  * Exceptions:
  * - Your own profile and its tabs (Saved, Reels, Tagged, followers and
- *   following lists), once the app knows your username. Everyone else's
- *   profile stays blocked.
+ *   following lists), once the app knows your username.
+ * - One hop to someone else's profile: from a chat, or from your own
+ *   followers or following list. Just their main page; from it, their posts
+ *   and stories open one at a time, but not their Reels tab, their lists or
+ *   any other profile (no chains).
  * - Instagram's settings (/accounts/..., except the Activity feed) and
  *   Accounts Center (password, security, personal details).
  * - Something shared with you in a chat (a post, a comment on it, a reel, a
@@ -71,6 +74,8 @@ object UrlPolicy {
         "direct", "explore", "reels", "reel", "p", "tv", "stories", "accounts", "challenge",
         "two_factor", "auth_platform", "about", "legal", "developer", "web", "api", "emails",
         "session", "oauth", "privacy", "help", "graphql", "ajax", "static", "data",
+        "notifications", "nametag", "directory", "lite", "create", "popular", "topics",
+        "archive", "your_activity", "qr", "download", "ar", "audio", "locations", "threads",
     )
 
     /** Cleans what someone typed ("@Name ") into a username, or null if it isn't one. */
@@ -121,10 +126,23 @@ object UrlPolicy {
         return seg.size == 1 || seg[1] in OWN_SUBPAGES
     }
 
-    /** Pages it's safe to return to after a refusal: chats, your profile and its tabs. */
-    fun isSafeReturn(url: String?, username: String?): Boolean {
+    /** Pages it's safe to return to after a refusal: chats, your profile and its tabs, the open profile. */
+    fun isSafeReturn(url: String?, username: String?, hop: String? = null): Boolean {
         val path = instagramPath(url) ?: return false
-        return isDirectPath(path) || isOwnPath(path, username)
+        return isDirectPath(path) || isOwnPath(path, username) || (hop != null && profileUserOf(path) == hop)
+    }
+
+    /** The username of a profile's main page (/<user>/), or null for anything else. */
+    fun profileUser(url: String?): String? = instagramPath(url)?.let(::profileUserOf)
+
+    private fun profileUserOf(path: String): String? =
+        segments(path).singleOrNull()?.let(::normalizeUsername)
+
+    /** Your own followers or following list: one of the places a profile may open from. */
+    private fun isOwnList(path: String, username: String?): Boolean {
+        val seg = segments(path)
+        return username != null && seg.size == 2 && seg[0].equals(username, ignoreCase = true) &&
+            (seg[1] == "followers" || seg[1] == "following")
     }
 
     private fun segments(path: String) = path.split('/').filter { it.isNotEmpty() }
@@ -134,8 +152,11 @@ object UrlPolicy {
      *   known. Only used to let a single item open from a chat or your own pages.
      * @param username your Instagram username, if set: allows your own
      *   profile and Saved.
+     * @param hop the someone-else's profile you opened one hop to (from a
+     *   chat or your lists), if any: it may be returned to, and its posts and
+     *   stories open from it.
      */
-    fun decide(url: String?, from: String? = null, username: String? = null): Decision {
+    fun decide(url: String?, from: String? = null, username: String? = null, hop: String? = null): Decision {
         if (url.isNullOrBlank()) return Decision.IGNORE
         val uri = try {
             URI(url.trim())
@@ -157,11 +178,22 @@ object UrlPolicy {
         } && BLOCKED_ACCOUNTS_PAGES.none { normalized.startsWith("$it/") }
         if (allowed || isOwnPath(path, username)) return Decision.ALLOW
 
-        // A single item, opened from a chat or your own pages (or the same
-        // item again, e.g. its comments).
+        // Someone's profile, one hop from a chat or your followers/following
+        // list (or the profile already open, e.g. coming back to it).
+        val person = profileUserOf(path)
+        if (person != null) {
+            if (person == hop) return Decision.ALLOW
+            val fromPath = instagramPath(from) ?: return Decision.BLOCK
+            val ok = isDirectPath(fromPath) || isOwnList(fromPath, username) || profileUserOf(fromPath) == person
+            return if (ok) Decision.ALLOW else Decision.BLOCK
+        }
+
+        // A single item, opened from a chat, your own pages or the profile
+        // you opened (or the same item again, e.g. its comments).
         val item = sharedItemKey(path) ?: return Decision.BLOCK
         val fromPath = instagramPath(from) ?: return Decision.BLOCK
-        val fromOk = isDirectPath(fromPath) || isOwnPath(fromPath, username) || sharedItemKey(fromPath) == item
+        val fromOk = isDirectPath(fromPath) || isOwnPath(fromPath, username) || sharedItemKey(fromPath) == item ||
+            (hop != null && profileUserOf(fromPath) == hop)
         return if (fromOk) Decision.ALLOW else Decision.BLOCK
     }
 

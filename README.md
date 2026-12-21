@@ -11,8 +11,9 @@ WebView. Every page the site tries to open is checked first:
 | Instagram's home page (where login lands) | Sent to your inbox |
 | A post, reel, comment or story someone sends you, tapped in the chat | Opens (just that one item) |
 | Your own profile and its tabs (Saved, Reels, Tagged, followers, following) | Opens; posts and reels there open one at a time |
+| Someone's profile, tapped in a chat or in your own followers / following list | Opens (one hop): their posts and stories open one at a time; not their Reels tab, their lists or any other profile |
 | Instagram's settings (`/accounts/...`) and Accounts Center | Opens (except the Activity feed) |
-| Anything else on Instagram: feed, Reels, Explore, other people's profiles, the next post or story | Blocked, with a short message |
+| Anything else on Instagram: feed, Reels, Explore, profiles reached any other way, the next post or story | Blocked, with a short message |
 | Other websites (links people send you) | Open in your phone's browser |
 
 The Home, Explore and Reels buttons are also hidden, so there's nothing to tap, as is
@@ -61,11 +62,15 @@ scrolling or requesting anything, and stored only on the phone:
   from Instagram's own picture descriptions (posts per year and month, longest break). Open
   a post and its likes and comments are noted (top posts, best day to post); open its likes
   and scroll, and who liked it is noted (top fans, followers who haven't liked any).
+- **Who views your stories:** open the viewer list on your own story ("Seen by" or
+  "Activity") and scroll it, and InstaDM notes who watched and how many. Over several
+  stories: who watches nearly every one, who watches most but isn't in your chats lately,
+  who stopped watching, and whether views are going up or down. Only stories whose list you
+  open count, and Instagram keeps that list for about two days.
 - **What InstaDM has read:** counts only, tap to copy, to check a reading against what
   you see.
 
-The names are plain text you can copy; tapping them doesn't open profiles (other
-people's profiles stay blocked). The code is in the
+The names are plain text you can copy; tapping them doesn't open profiles. The code is in the
 [`insights`](app/src/main/java/io/github/sahilkoditkar/instadm/insights) package and the
 "Insights" part of [`instadm-page.js`](app/src/main/assets/instadm-page.js).
 
@@ -87,6 +92,12 @@ never accepted as usernames, so they can't be used to unlock those pages.
 profile, privacy, blocked accounts, close friends, notifications, Accounts Center for
 password and security) and your username. Instagram's own menu on your profile works too.
 
+**Profiles, one hop:** tap someone's name or picture in a chat, or in your own followers
+or following list, and their profile opens: bio, counts, story ring and posts, each post
+opening on its own. From there nothing leads further: their Reels tab, their followers and
+following, suggested accounts and any other profile stay blocked (a tap on one just steps
+back to the profile). Back returns to the chat or list you came from.
+
 **Stories:** tap someone's story ring in a chat, or on your own followers or following list
 (searching it works too), and you can watch all of that person's current stories. When
 Instagram moves on to the next person's (the endless loop), you're taken back to the chat
@@ -106,8 +117,8 @@ or list you came from. Highlights open one at a time.
 
 **App health:** long-press Profile → *App health* shows when each part of the app last
 worked: the page script, hiding Instagram's tab bar, removing banners, finding your
-username, the reel lock, 2× speed, Back closing a reel, stories, shared posts, and each
-Insights reader. A part that was on the right page and found nothing about 12 times in a
+username, the reel lock, 2× speed, Back closing a reel, stories, shared posts, one-hop
+profiles, and each Insights reader (including story viewers). A part that was on the right page and found nothing about 12 times in a
 row (half a minute) is marked *may have stopped working*, which usually means Instagram
 changed its website. *Copy report* copies the list with app, Android and WebView versions,
 and no names or messages, to paste when asking for a fix. Kept on the phone only.

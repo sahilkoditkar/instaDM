@@ -723,6 +723,8 @@
   //   picture descriptions, "Photo by ... on March 3, 2024").
   // - one of your posts: its like and comment counts and date.
   // - a post's likes list: the usernames on it.
+  // - one of your own stories: its viewer count and, while you have its
+  //   viewer list open, the usernames on it.
   var AGO_UNITS = { s: 1, m: 60, min: 60, h: 3600, d: 86400, w: 604800, y: 31536000 };
   var AGO_END = /[·•]\s*(\d+)\s*(min|s|m|h|d|w|y)\s*$/i;
   var AGO_ALONE = /^(\d+)\s*(min|s|m|h|d|w|y)$/i;
@@ -731,7 +733,7 @@
   var passiveMe = null, passiveLast = 0;
   var harvestBuf = null;
   function resetHarvest() {
-    harvestBuf = { inbox: {}, grid: {}, post: null, likers: null,
+    harvestBuf = { inbox: {}, grid: {}, post: null, likers: null, story: null,
       stats: { inboxRows: 0, inboxNoTime: 0, inboxFromPicture: 0, gridItems: 0, gridDated: 0 } };
   }
   resetHarvest();
@@ -740,6 +742,8 @@
     var raw = location.pathname, p = raw.replace(/\/+$/, '') + '/';
     if (/^\/direct\/inbox\//i.test(p)) return { kind: 'inbox' };
     if (!me) return null;
+    var sm = /^\/stories\/([A-Za-z0-9._]+)\/(\d+)\/(?:[a-z_]+\/)?$/.exec(p);
+    if (sm) return sm[1].toLowerCase() === me ? { kind: 'story', id: sm[2] } : null;
     var m = /^\/(?:([A-Za-z0-9._]+)\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)\/liked_by\/$/.exec(p);
     if (m) return { kind: 'likers', code: m[2] };
     m = /^\/(?:([A-Za-z0-9._]+)\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)\/$/.exec(p);
@@ -863,6 +867,50 @@
     }
   }
 
+  // Your own story: "Seen by 123" (or "123 viewers") at the bottom, and the
+  // viewer list when you open it: a pop-up titled Viewers / Seen by /
+  // Activity, or its own page (/stories/<you>/<id>/viewers/ and the like).
+  var VIEWERS_HEAD = /^\s*(viewers?|seen by|viewed by|activity|story activity)\b/i;
+  var SEEN_COUNT = /^(?:seen by|viewed by)\s+([\d,.]+)$|^([\d,.]+)\s+(?:viewers?|views)$/i;
+
+  function viewerList() {
+    var dialogs = document.querySelectorAll('[role="dialog"]');
+    for (var d = dialogs.length - 1; d >= 0; d--) {
+      var heads = dialogs[d].querySelectorAll('h1, h2, h3, h4, [role="heading"]');
+      for (var h = 0; h < heads.length; h++) {
+        if (VIEWERS_HEAD.test(heads[h].textContent || '')) return dialogs[d];
+      }
+    }
+    if (/\/(viewers|seen_by|activity|viewer_list)\/$/i.test(location.pathname)) return document.querySelector('main') || document.body;
+    return null;
+  }
+
+  function readStory(page, me) {
+    var count = null;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+    var t, n = 0;
+    while ((t = walker.nextNode()) && n++ < 3000) {
+      var v = t.nodeValue.replace(/\s+/g, ' ').trim();
+      if (!v || v.length > 30) continue;
+      var m = SEEN_COUNT.exec(v);
+      if (m) { count = numberIn(m[1] || m[2]); break; }
+    }
+    var list = viewerList();
+    var st = harvestBuf.story && harvestBuf.story.id === page.id ? harvestBuf.story : { id: page.id, viewers: {}, count: null, date: null, listOpen: false };
+    if (count !== null) st.count = count;
+    if (list) {
+      st.listOpen = true;
+      var links = list.querySelectorAll('a[href]');
+      for (var i = 0; i < links.length; i++) {
+        var u = profileLinkName(links[i], me);
+        if (u) st.viewers[u] = true;
+      }
+    }
+    var time = document.querySelector('time[datetime]');
+    if (time) st.date = (time.getAttribute('datetime') || '').slice(0, 10);
+    harvestBuf.story = st;
+  }
+
   function passiveRead() {
     passiveLast = Date.now();
     var page = passivePage(passiveMe);
@@ -872,6 +920,7 @@
       else if (page.kind === 'grid') readGrid(passiveMe);
       else if (page.kind === 'post') readPost(page, passiveMe);
       else if (page.kind === 'likers') readLikers(page, passiveMe);
+      else if (page.kind === 'story') readStory(page, passiveMe);
     } catch (e) { /* never break the page */ }
   }
 
@@ -885,7 +934,9 @@
     passiveRead();
     var b = harvestBuf;
     var out = { page: (passivePage(passiveMe) || {}).kind || null, stats: b.stats, grid: [], inbox: [], post: b.post,
-      likers: b.likers ? { code: b.likers.code, names: Object.keys(b.likers.names) } : null };
+      likers: b.likers ? { code: b.likers.code, names: Object.keys(b.likers.names) } : null,
+      story: b.story ? { id: b.story.id, count: b.story.count, date: b.story.date, listOpen: b.story.listOpen,
+        viewers: Object.keys(b.story.viewers) } : null };
     for (var k in b.inbox) out.inbox.push(b.inbox[k]);
     for (var c in b.grid) out.grid.push(b.grid[c]);
     resetHarvest();

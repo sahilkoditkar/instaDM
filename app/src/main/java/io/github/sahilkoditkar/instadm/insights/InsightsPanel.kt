@@ -45,6 +45,8 @@ class InsightsPanel(
         val drifting: List<DmThread>,
         val timeline: Timeline,
         val posts: PostLog,
+        val stories: StoryLog,
+        val dms: DmHistory,
         val followers: Set<String>?,
         val chatsTracked: Int,
         val diagnostics: String,
@@ -73,6 +75,7 @@ class InsightsPanel(
         dms(s)
         followers(s)
         posts(s)
+        stories(s)
         heading(context.getString(R.string.insights_what_was_read))
         small(s.diagnostics).apply {
             setOnClickListener {
@@ -262,6 +265,34 @@ class InsightsPanel(
     }
 
     // ---- Building blocks --------------------------------------------------
+
+    // ---- Story viewers ------------------------------------------------------
+
+    private fun stories(s: State) {
+        heading(context.getString(R.string.insights_stories_title))
+        val read = StoryInsights.withViewers(s.stories)
+        if (read.isEmpty()) {
+            small(context.getString(R.string.insights_stories_empty))
+            return
+        }
+        body(context.resources.getQuantityString(R.plurals.insights_stories_summary, read.size, read.size))
+        StoryInsights.viewsTrend(s.stories)?.let { (last, before) ->
+            body(
+                if (before == null) context.getString(R.string.insights_stories_views, last)
+                else context.getString(R.string.insights_stories_views_vs, last, before),
+            )
+        }
+        fun watchers(titleRes: Int, list: List<StoryInsights.Watcher>?) {
+            if (list == null) return
+            sub(context.getString(titleRes, list.size))
+            if (list.isEmpty()) small(context.getString(R.string.insights_stories_none))
+            else list(list.map { context.getString(R.string.insights_stories_row, it.name, it.seen, it.of) })
+        }
+        watchers(R.string.insights_stories_regulars, StoryInsights.regulars(s.stories))
+        watchers(R.string.insights_stories_silent, StoryInsights.silentWatchers(s.stories, s.dms, s.now))
+        watchers(R.string.insights_stories_stopped, StoryInsights.stoppedWatching(s.stories))
+        if (read.size < 4) small(context.getString(R.string.insights_stories_more))
+    }
 
     private fun ago(at: Long, now: Long): CharSequence =
         DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS)

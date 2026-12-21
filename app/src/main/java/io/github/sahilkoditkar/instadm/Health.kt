@@ -23,10 +23,12 @@ class Health(saved: String? = null) {
         BACK_CLOSE("backclose"),
         STORIES("stories"),
         SHARED_ITEMS("shared"),
+        HOP_PROFILES("hop"),
         INBOX_READER("inbox"),
         GRID_READER("grid"),
         POST_READER("post"),
         LIKES_READER("likes"),
+        STORY_VIEWERS("storyviewers"),
         FOLLOW_CHECK("followcheck"),
     }
 
@@ -115,6 +117,10 @@ class Health(saved: String? = null) {
             "post" -> harvest.optJSONObject("post")?.takeIf { it.optBoolean("mine") }?.let { p ->
                 if (!p.isNull("likes") || !p.isNull("comments") || !p.isNull("date")) worked(Feature.POST_READER, now)
                 else missed(Feature.POST_READER, now)
+            }
+            "story" -> harvest.optJSONObject("story")?.takeIf { it.optBoolean("listOpen") }?.let { st ->
+                val names = st.optJSONArray("viewers")?.length() ?: 0
+                if (names > 0) worked(Feature.STORY_VIEWERS, now) else missed(Feature.STORY_VIEWERS, now)
             }
             "likers" -> {
                 val names = harvest.optJSONObject("likers")?.optJSONArray("names")?.length() ?: 0
