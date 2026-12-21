@@ -13,12 +13,13 @@ jobs:
     permissions:
       contents: write # to publish the signed APK as a release on main
     env:
-      # Repository secrets (Settings > Secrets and variables > Actions).
+      # Two repository secrets (Settings > Secrets and variables > Actions):
+      # the keystore file and its password. The key inside has the same
+      # password (PKCS12 keystores require that), and its name isn't secret.
       # Without them the job still runs the tests and builds a debug APK.
       KEYSTORE_B64: ${{ secrets.INSTADM_KEYSTORE_B64 }}
       STORE_PASSWORD: ${{ secrets.INSTADM_STORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.INSTADM_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.INSTADM_KEY_PASSWORD }}
+      KEY_ALIAS: instadm
       # The certificate the installed app is signed with. A build signed with
       # anything else couldn't update it, so the job fails instead.
       EXPECTED_CERT_SHA256: c865908a485e940199f39f09f3c90cc0e04f7975883d400fcd5192d7c001a7c9
@@ -51,7 +52,7 @@ jobs:
             echo "storeFile=$RUNNER_TEMP/instadm.keystore"
             echo "storePassword=$STORE_PASSWORD"
             echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
+            echo "keyPassword=$STORE_PASSWORD"
           } > keystore.properties
       - name: Build and check the signed APK
         if: env.KEYSTORE_B64 != ''

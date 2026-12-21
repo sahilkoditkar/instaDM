@@ -173,15 +173,15 @@ GitHub or local, installs as an update over the one before.
 
 **Signed builds on GitHub.** Every push runs the tests and builds a debug APK (the *Build
 APK* workflow in [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)).
-With these four repository secrets (Settings → Secrets and variables → Actions) it also
+With these two repository secrets (Settings → Secrets and variables → Actions) it also
 builds the release APK signed with the app's key:
 
 | Secret | Value |
 |---|---|
 | `INSTADM_KEYSTORE_B64` | the keystore file, base64 on one line (`base64 -w0 your.keystore`) |
-| `INSTADM_STORE_PASSWORD` | the keystore password |
-| `INSTADM_KEY_ALIAS` | the key's alias |
-| `INSTADM_KEY_PASSWORD` | the key's password |
+| `INSTADM_STORE_PASSWORD` | the keystore password (also the key's: PKCS12 keystores use one) |
+
+The key's alias, `instadm`, isn't secret and is set in the workflow.
 
 The job checks that the APK is signed with the installed app's certificate (SHA-256
 `c865908a…c7c001a7c9`) and fails otherwise, since a differently signed APK can't update it.
