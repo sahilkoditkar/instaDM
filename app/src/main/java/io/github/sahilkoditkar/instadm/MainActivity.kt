@@ -2,60 +2,79 @@ package io.github.sahilkoditkar.instadm
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
-import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
-import android.util.TypedValue
+import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.Button
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import io.github.sahilkoditkar.instadm.insights.FollowCheck
-import io.github.sahilkoditkar.instadm.insights.FollowInsights
+import io.github.sahilkoditkar.instadm.Health.Feature
 import io.github.sahilkoditkar.instadm.insights.DmHistory
 import io.github.sahilkoditkar.instadm.insights.DmInsights
+import io.github.sahilkoditkar.instadm.insights.FollowCheck
+import io.github.sahilkoditkar.instadm.insights.FollowInsights
 import io.github.sahilkoditkar.instadm.insights.InsightsPanel
 import io.github.sahilkoditkar.instadm.insights.InsightsStore
 import io.github.sahilkoditkar.instadm.insights.PostLog
+import io.github.sahilkoditkar.instadm.insights.StoryLog
 import io.github.sahilkoditkar.instadm.insights.Timeline
 import io.github.sahilkoditkar.instadm.insights.Weekly
-import io.github.sahilkoditkar.instadm.insights.Snapshot
-import java.io.File
-import android.text.format.DateUtils
-import androidx.core.content.pm.PackageInfoCompat
-import io.github.sahilkoditkar.instadm.Health.Feature
-import org.json.JSONObject
+import io.github.sahilkoditkar.instadm.ui.Look
+import io.github.sahilkoditkar.instadm.ui.Notice
+import io.github.sahilkoditkar.instadm.ui.Page
+import io.github.sahilkoditkar.instadm.ui.PageState
+import io.github.sahilkoditkar.instadm.ui.PeoplePage
+import io.github.sahilkoditkar.instadm.ui.RowsPage
+import io.github.sahilkoditkar.instadm.ui.TabBar
+import io.github.sahilkoditkar.instadm.ui.fill
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDate
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * A WebView that only ever shows Instagram's DMs (plus, once it knows your
@@ -71,21 +90,35 @@ import org.json.JSONArray
  * only on the inbox, your profile (Saved included, which you reach from
  * Instagram's own tab on your profile) and the Insights screen: never inside
  * a chat or while the keyboard is open. Insights is a native screen over the
- * page; see the insights package.
+ * page; see the insights package. The native parts are in the ui package and
+ * are rebuilt around the same WebView when light/dark changes ([buildChrome]).
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var look: Look
     private lateinit var webView: WebView
-    private lateinit var root: LinearLayout
-    private lateinit var barBox: LinearLayout
+
+    /** Everything: [main] (strip, page, bar), then full-screen [pages], then the lock [cover]. */
+    private lateinit var root: FrameLayout
+    private lateinit var main: LinearLayout
+    private lateinit var content: FrameLayout
+    private lateinit var tabBar: TabBar
     private lateinit var insightsPanel: InsightsPanel
+    private lateinit var pageState: PageState
+    private lateinit var notice: Notice
+    private lateinit var loadBar: ProgressBar
     private lateinit var progressStrip: LinearLayout
     private lateinit var progressText: TextView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var pages: FrameLayout
+    private lateinit var cover: View
+
+    /** How to open the full-screen page now showing, to put it back after light/dark changes. */
+    private var openPage: (() -> Unit)? = null
 
     /** The follower check running now, if any (see [startCheck]). */
     private var check: FollowCheck? = null
     private var checkUser: String? = null
-    private val tabViews = mutableMapOf<UrlPolicy.Tab, Pair<ImageView, TextView>>()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     /**
@@ -98,11 +131,15 @@ class MainActivity : AppCompatActivity() {
 
     /** Set after bouncing off a blocked page, so Back can't return to it. */
     private var clearHistoryWhenLoaded = false
-    private var lastBlockToastAt = 0L
+    private var lastBlockNoticeAt = 0L
 
     /** The page on screen (last one let through), and the last safe page to return to. */
     private var currentUrl: String? = null
     private var returnUrl: String? = null
+
+    /** The page that couldn't be loaded, while [pageState] says so. */
+    private var failedUrl: String? = null
+    private var unread = 0
 
     /**
      * Your Instagram username: unlocks your own profile. Detected
@@ -110,15 +147,15 @@ class MainActivity : AppCompatActivity() {
      * fails; forgotten when you log out.
      */
     private var username: String? = null
+
+    /** The log-out page was opened; it counts once the log-in page follows it. */
+    private var logoutPending = false
     private val handler = Handler(Looper.getMainLooper())
 
     /** Bottom insets: navigation bar, and the keyboard when it's open. */
     private var navInset = 0
     private var imeInset = 0
     private var imeVisible = false
-
-    /** The page fades in once, the first time it has something to show. */
-    private var revealed = false
 
     /** Times of recent bounces, to stop a redirect loop instead of spinning forever. */
     private val recentBounces = ArrayDeque<Long>()
@@ -133,40 +170,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(themeMode())
         super.onCreate(savedInstanceState)
         username = UrlPolicy.normalizeUsername(prefs().getString(KEY_USERNAME, null))
         health = Health(prefs().getString(KEY_HEALTH, null))
+        focus = FocusLog(prefs().getString(KEY_FOCUS, null))
+        lock = LockRules(prefs().getBoolean(KEY_LOCK, false))
         prefs().edit { OLD_LIMIT_KEYS.forEach(::remove) }
+        loadStore() // read off the main thread, so it's ready before you open Insights
 
+        look = Look(this)
         webView = createWebView()
-        barBox = createBar()
-        insightsPanel = InsightsPanel(this, onCheck = ::confirmCheck, onOpenPost = ::openOwnPost)
-            .apply { visibility = View.GONE }
-        progressStrip = createProgressStrip()
-        val content = FrameLayout(this).apply {
-            addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(insightsPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        }
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
-            addView(
-                progressStrip,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            addView(
-                barBox,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-        }
+        root = FrameLayout(this)
         setContentView(root)
+        buildChrome()
+        applyPrivacy()
 
         // Keep the page out from under the status and navigation bars
-        // (apps targeting Android 15+ are drawn edge to edge). The bottom
-        // edge depends on whether the tab bar or the keyboard is showing.
+        // (the app is drawn edge to edge). The bottom edge depends on whether
+        // the tab bar or the keyboard is showing.
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
             view.updatePadding(left = bars.left, top = bars.top, right = bars.right)
             navInset = bars.bottom
             imeInset = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
@@ -178,6 +204,8 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    cover.visibility == View.VISIBLE -> moveTaskToBack(true)
+                    pages.childCount > 0 -> closePage()
                     check != null -> check?.stop()
                     // Insights is a tab: Back goes to Messages, like any other tab.
                     insightsPanel.visibility == View.VISIBLE -> {
@@ -189,7 +217,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        updateBar()
+        pageState.show(PageState.Show.LOADING)
         if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(UrlPolicy.INBOX)
         } else {
@@ -197,19 +225,92 @@ class MainActivity : AppCompatActivity() {
                 tabEntry = savedInstanceState.getInt(STATE_TAB_INDEX) to it
             }
         }
+        if (savedInstanceState == null) openShortcut(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openShortcut(intent)
+    }
+
+    /** From long-pressing the app's icon. Any other intent just opens the app. */
+    private fun openShortcut(intent: Intent?) {
+        when (intent?.action) {
+            "$packageName.INSIGHTS" -> { closePage(); showInsights() }
+            "$packageName.PROFILE" -> { closePage(); openTab(UrlPolicy.Tab.PROFILE) }
+        }
+    }
+
+    /**
+     * (Re)builds every native view around the WebView, in the current light or
+     * dark colours. The page itself isn't touched: no reload, no lost draft.
+     */
+    private fun buildChrome() {
+        enableEdgeToEdge() // status bar icons that show on this background
+        val hadInsights = ::insightsPanel.isInitialized && insightsPanel.visibility == View.VISIBLE
+        val part = if (::insightsPanel.isInitialized) insightsPanel.part else null
+        val state = if (::pageState.isInitialized) pageState.showing else PageState.Show.NOTHING
+        val covered = ::cover.isInitialized && cover.visibility == View.VISIBLE
+        val stripShown = ::progressStrip.isInitialized && progressStrip.visibility == View.VISIBLE
+        val reopen = openPage
+
+        root.removeAllViews()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        root.setBackgroundColor(look.bg)
+        webView.setBackgroundColor(look.bg)
+
+        tabBar = TabBar(look, ::openTab, ::showSettings).apply { unread(unread) }
+        insightsPanel = InsightsPanel(look, insightsActions).apply { visibility = View.GONE }
+        pageState = PageState(look, ::retry)
+        notice = Notice(look)
+        loadBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            progressTintList = android.content.res.ColorStateList.valueOf(look.accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0)
+            visibility = View.GONE
+        }
+        progressStrip = createProgressStrip().apply { visibility = if (stripShown) View.VISIBLE else View.GONE }
+        content = FrameLayout(this).apply {
+            addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(pageState, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(loadBar, FrameLayout.LayoutParams(MATCH_PARENT, look.dp(3), Gravity.TOP))
+            addView(insightsPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(notice, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        }
+        main = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(progressStrip, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(tabBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        pages = FrameLayout(this)
+        cover = createCover().apply { visibility = if (covered) View.VISIBLE else View.GONE }
+        listOf(main, pages, cover).forEach { root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+
+        pageState.show(state)
+        if (part != null) insightsPanel.show(part)
+        if (hadInsights) showInsights(lastNotice)
+        reopen?.invoke()
+        updateBar()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val fresh = Look(this)
+        if (fresh.bg != look.bg) { // light/dark changed while the app is open
+            look = fresh
+            buildChrome()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView = WebView(this).apply {
-        // Match the app's light/dark background so there's no white flash,
-        // and start invisible until the page has painted (see onPageCommitVisible).
-        setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
-        alpha = 0f
+        setBackgroundColor(look.bg) // no white flash in dark mode
         settings.javaScriptEnabled = true // Instagram's site needs it.
         settings.domStorageEnabled = true
         settings.setSupportMultipleWindows(false) // target=_blank stays in this policy.
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        settings.setGeolocationEnabled(false)
         // Instagram refuses or nags in-app browsers; present as plain Chrome.
         settings.userAgentString = settings.userAgentString
             .replace("; wv)", ")")
@@ -225,78 +326,26 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Bottom bar ------------------------------------------------------
 
-    private fun createBar(): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
-            visibility = View.GONE
-        }
-        box.addView(
-            View(this).apply { setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bar_divider)) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
-        )
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val ripple = TypedValue().also {
-            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, it, true)
-        }.resourceId
-        listOf(
-            Triple(UrlPolicy.Tab.MESSAGES, R.drawable.ic_tab_messages, R.string.tab_messages),
-            Triple(UrlPolicy.Tab.INSIGHTS, R.drawable.ic_tab_insights, R.string.tab_insights),
-            Triple(UrlPolicy.Tab.PROFILE, R.drawable.ic_tab_profile, R.string.tab_profile),
-        ).forEach { (tab, icon, label) ->
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setBackgroundResource(ripple)
-                contentDescription = getString(label)
-                setOnClickListener { openTab(tab) }
-                if (tab == UrlPolicy.Tab.PROFILE) {
-                    setOnLongClickListener { showMenu(); true }
-                }
-            }
-            val image = ImageView(this).apply { setImageResource(icon) }
-            item.addView(image, LinearLayout.LayoutParams(dp(24), dp(24)))
-            val text = TextView(this).apply {
-                setText(label)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            item.addView(
-                text,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dp(2) },
-            )
-            row.addView(item, LinearLayout.LayoutParams(0, dp(56), 1f))
-            tabViews[tab] = image to text
-        }
-        box.addView(row)
-        return box
-    }
-
     /** Shows or hides the bar for the current page and keyboard, and highlights the current tab. */
     private fun updateBar() {
-        if (!::root.isInitialized) return
+        if (!::cover.isInitialized) return
         val insightsOpen = insightsPanel.visibility == View.VISIBLE
         val tab = if (insightsOpen) UrlPolicy.Tab.INSIGHTS else UrlPolicy.tabFor(currentUrl, username)
         // Hidden while a check runs, so a tap can't wander off the list mid-read.
-        val show = tab != null && !imeVisible && check == null
-        barBox.visibility = if (show) View.VISIBLE else View.GONE
-        barBox.updatePadding(bottom = navInset)
-        root.updatePadding(
-            bottom = when {
-                imeVisible -> maxOf(imeInset, navInset)
-                show -> 0 // the bar already sits above the navigation bar
-                else -> navInset
-            },
-        )
-        val on = ContextCompat.getColor(this, R.color.bar_fg)
-        val off = ContextCompat.getColor(this, R.color.bar_fg_dim)
-        tabViews.forEach { (t, views) ->
-            val color = if (t == tab) on else off
-            views.first.imageTintList = ColorStateList.valueOf(color)
-            views.second.setTextColor(color)
-            views.second.typeface = if (t == tab) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
+        // Shown on the "can't reach Instagram" screen: Insights works offline.
+        val show = (tab != null || failedUrl != null) && !imeVisible && check == null
+        tabBar.visibility = if (show) View.VISIBLE else View.GONE
+        tabBar.updatePadding(bottom = navInset)
+        val below = if (imeVisible) maxOf(imeInset, navInset) else navInset
+        // The bar already sits above the navigation bar.
+        main.updatePadding(bottom = if (show) 0 else below)
+        pages.updatePadding(bottom = below)
+        cover.updatePadding(bottom = navInset)
+        tabBar.select(tab)
+        // TalkBack reads only what you see, not the page under a native screen.
+        fun reads(on: Boolean) = if (on) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        webView.importantForAccessibility = reads(!insightsOpen && pageState.showing == PageState.Show.NOTHING)
+        pageState.importantForAccessibility = reads(!insightsOpen)
     }
 
     private fun openTab(tab: UrlPolicy.Tab) {
@@ -304,6 +353,7 @@ class MainActivity : AppCompatActivity() {
         val fromInsights = insightsPanel.visibility == View.VISIBLE
         hideInsights()
         if (fromInsights && UrlPolicy.tabFor(currentUrl, username) == tab) return
+        if (failedUrl != null && currentUrl == null) return retry()
         if (tab == UrlPolicy.Tab.MESSAGES) return goTo(tab, "/direct/inbox/")
         // Check who's logged in each time (accounts can be switched); fall
         // back to the saved name, and ask only if there's neither.
@@ -323,7 +373,8 @@ class MainActivity : AppCompatActivity() {
             UrlPolicy.Tab.MESSAGES -> isInbox(currentUrl)
             else -> UrlPolicy.tabFor(currentUrl, username) == tab
         }
-        if (here) return
+        // Tapping the tab you're on goes to its top, as in other apps.
+        if (here) return webView.evaluateJavascript("window.__instadm && window.__instadm.toTop && window.__instadm.toTop()", null)
         tabTapPending = tab
         // Instagram keeps its own (hidden) links to the inbox and your
         // profile in the page; clicking one switches instantly without
@@ -354,6 +405,7 @@ class MainActivity : AppCompatActivity() {
                 return@evaluateJavascript
             }
             val found = UrlPolicy.normalizeUsername(value)
+            if (found != null) logoutPending = false // still logged in after all
             if (found != null && found != username) saveUsername(found)
             val now = System.currentTimeMillis()
             // Only a tap's lookup (which may also ask Instagram) counts as a miss.
@@ -365,30 +417,12 @@ class MainActivity : AppCompatActivity() {
     private fun saveUsername(u: String?) {
         if (u == null) {
             check?.stop()
-            // Logged out: forget the lists read for that account too.
-            File(filesDir, "insights").deleteRecursively()
-            store = null
+            eraseInsights() // Logged out: forget the lists read for that account too.
         }
         username = u
         prefs().edit { if (u == null) remove(KEY_USERNAME) else putString(KEY_USERNAME, u) }
+        loadStore()
         updateBar()
-    }
-
-    /** Long-press on Profile: Instagram's settings, or fix the username. */
-    private fun showMenu() {
-        val name = username?.let { getString(R.string.menu_username, it) }
-            ?: getString(R.string.menu_username_unset)
-        val updates = getString(if (updatesOn()) R.string.menu_updates_on else R.string.menu_updates_off)
-        AlertDialog.Builder(this)
-            .setItems(arrayOf(getString(R.string.menu_settings), name, getString(R.string.menu_health), updates)) { _, which ->
-                when (which) {
-                    0 -> webView.loadUrl(UrlPolicy.SETTINGS)
-                    1 -> askUsername(then = null)
-                    2 -> showHealth()
-                    else -> setUpdates(!updatesOn())
-                }
-            }
-            .show()
     }
 
     private fun askUsername(then: UrlPolicy.Tab?) {
@@ -400,7 +434,7 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         val frame = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
+            setPadding(look.dp(20), look.dp(8), look.dp(20), 0)
             addView(input)
         }
         val dialog = AlertDialog.Builder(this)
@@ -420,49 +454,246 @@ class MainActivity : AppCompatActivity() {
                 }
                 saveUsername(u)
                 dialog.dismiss()
-                then?.let { goTo(it, "/$u/") }
+                if (then != null) goTo(then, "/$u/") else openPage?.invoke()
             }
         }
         dialog.show()
     }
 
+    // ---- Full-screen pages: Settings, App health, lists of people ----------
+
+    /** [again] opens the same page afresh (after light/dark or a setting changes). */
+    private fun showPage(page: Page, again: () -> Unit) {
+        val first = pages.childCount == 0
+        pages.removeAllViews()
+        pages.addView(page, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        openPage = again
+        // TalkBack and the keyboard stay on the page, not on what's under it.
+        main.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (first) {
+            page.alpha = 0f
+            page.translationY = look.dp(24).toFloat()
+            page.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        }
+    }
+
+    private fun closePage() {
+        val back = openPage === healthAgain
+        openPage = null
+        hideKeyboard()
+        pages.removeAllViews()
+        main.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (back) showSettings() // App health is opened from Settings
+    }
+
+    private fun hideKeyboard() {
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(root.windowToken, 0)
+    }
+
+    private fun showPeople(title: String, people: List<Pair<String, String?>>) {
+        showPage(PeoplePage(look, title, people, onBack = ::closePage, onCopy = { copy(it, R.string.copied) })) {
+            showPeople(title, people)
+        }
+    }
+
+    private fun copy(text: String, saidRes: Int) {
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("InstaDM", text))
+        // Android 13 and later show their own "Copied" note.
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, saidRes, Toast.LENGTH_SHORT).show()
+    }
+
+    /** From the button on Insights, or a long press on Profile. */
+    private fun showSettings() {
+        val p = prefs()
+        val page = RowsPage(look, getString(R.string.settings_title), ::closePage).apply {
+            section(R.string.settings_account)
+            action(username?.let { "@$it" } ?: getString(R.string.settings_username_unset), getString(R.string.settings_username_note)) {
+                askUsername(then = null)
+            }
+            action(getString(R.string.settings_instagram), getString(R.string.settings_instagram_note)) {
+                closePage()
+                hideInsights()
+                webView.loadUrl(UrlPolicy.SETTINGS)
+            }
+            section(R.string.settings_privacy)
+            switch(getString(R.string.settings_lock), getString(R.string.settings_lock_note), p.getBoolean(KEY_LOCK, false), ::setLock)
+            switch(getString(R.string.settings_recents), getString(R.string.settings_recents_note), p.getBoolean(KEY_HIDE_RECENTS, false)) {
+                p.edit { putBoolean(KEY_HIDE_RECENTS, it) }
+                applyPrivacy()
+                true
+            }
+            switch(getString(R.string.settings_links), getString(R.string.settings_links_note), p.getBoolean(KEY_CHECK_LINKS, true)) {
+                p.edit { putBoolean(KEY_CHECK_LINKS, it) }
+                true
+            }
+            section(R.string.settings_app)
+            action(getString(R.string.settings_theme), getString(THEMES.getValue(themeMode()))) { chooseTheme() }
+            switch(getString(R.string.settings_updates), getString(R.string.settings_updates_note), updatesOn()) { setUpdates(it); true }
+            action(getString(R.string.health_title), getString(R.string.settings_health_note)) { showHealth() }
+            section(R.string.settings_data)
+            action(getString(R.string.settings_export), getString(R.string.settings_export_note)) { export() }
+            action(getString(R.string.settings_import), getString(R.string.settings_import_note)) { import() }
+            action(getString(R.string.settings_erase), getString(R.string.settings_erase_note), look.warn) {
+                confirmErase(R.string.settings_erase, R.string.erase_confirm) {
+                    eraseInsights()
+                    loadStore()
+                    if (insightsPanel.visibility == View.VISIBLE) renderInsights(null)
+                }
+            }
+            action(getString(R.string.settings_wipe), getString(R.string.settings_wipe_note), look.warn) {
+                confirmErase(R.string.settings_wipe, R.string.wipe_confirm, ::wipe)
+            }
+            val info = packageManager.getPackageInfo(packageName, 0)
+            note(getString(R.string.settings_version, info.versionName.orEmpty()))
+        }
+        showPage(page, ::showSettings)
+    }
+
+    private fun themeMode() = prefs().getInt(KEY_THEME, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        .takeIf { it in THEMES } ?: AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+
+    private fun chooseTheme() {
+        val modes = THEMES.keys.toList()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_theme)
+            .setSingleChoiceItems(modes.map { getString(THEMES.getValue(it)) }.toTypedArray(), modes.indexOf(themeMode())) { d, i ->
+                d.dismiss()
+                prefs().edit { putInt(KEY_THEME, modes[i]) }
+                AppCompatDelegate.setDefaultNightMode(modes[i]) // comes back as onConfigurationChanged
+                showSettings()
+            }
+            .show()
+    }
+
+    private fun confirmErase(title: Int, message: Int, erase: () -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton(R.string.erase) { _, _ -> erase(); notice.show(getString(R.string.erased)) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** Everything this app keeps: Insights, settings, and the Instagram login itself. */
+    private fun wipe() {
+        closePage()
+        hideInsights()
+        saveUsername(null)
+        focus = FocusLog()
+        health = Health()
+        prefs().edit { clear() }
+        setLockRules(false)
+        applyPrivacy()
+        AppCompatDelegate.setDefaultNightMode(themeMode())
+        WebStorage.getInstance().deleteAllData()
+        webView.clearCache(true)
+        webView.clearHistory()
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            clearHistoryWhenLoaded = true
+            webView.loadUrl(UrlPolicy.INBOX)
+        }
+    }
+
+    // ---- App lock and privacy ------------------------------------------------
+
+    private lateinit var lock: LockRules
+    private var unlocking = false
+
+    private val unlock = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        unlocking = false
+        if (result.resultCode == RESULT_OK) { lock.unlock(); showCover(false) }
+    }
+
+    /** The phone's own fingerprint / face / PIN screen, or null if the phone has no lock set. */
+    private fun unlockScreen(): Intent? = getSystemService(android.app.KeyguardManager::class.java)?.let {
+        @Suppress("DEPRECATION") // still works, needs no permission, and offers biometrics where set up
+        it.createConfirmDeviceCredentialIntent(getString(R.string.app_name), getString(R.string.lock_prompt))
+    }
+
+    private fun askToUnlock() {
+        if (unlocking) return
+        val screen = unlockScreen()
+        if (screen == null) { // the phone's own lock was removed: nothing left to check against
+            lock.unlock()
+            return showCover(false)
+        }
+        unlocking = true
+        unlock.launch(screen)
+    }
+
+    private fun setLock(on: Boolean): Boolean {
+        if (on && unlockScreen() == null) {
+            notice.show(getString(R.string.lock_unavailable))
+            Toast.makeText(this, R.string.lock_unavailable, Toast.LENGTH_LONG).show()
+            return false
+        }
+        prefs().edit { putBoolean(KEY_LOCK, on) }
+        setLockRules(on)
+        applyPrivacy()
+        return true
+    }
+
+    private fun setLockRules(on: Boolean) { lock.enabled = on; lock.unlock() }
+
+    /** Blank in the recent-apps list, if you chose that or the app lock is on. */
+    private fun applyPrivacy() {
+        val hide = prefs().getBoolean(KEY_HIDE_RECENTS, false) || prefs().getBoolean(KEY_LOCK, false)
+        if (Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(!hide)
+        } else { // older Android has only this, which blocks screenshots too
+            val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            if (hide) window.addFlags(flag) else window.clearFlags(flag)
+        }
+    }
+
+    private fun createCover(): View = look.column(32).apply {
+        gravity = Gravity.CENTER
+        setBackgroundColor(look.bg)
+        isClickable = true
+        addView(look.icon(R.drawable.ic_lock, look.accent), LinearLayout.LayoutParams(look.dp(48), look.dp(48)))
+        addView(look.heading(getString(R.string.lock_title), 20f), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = look.dp(20) })
+        addView(look.button(getString(R.string.lock_open)) { askToUnlock() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = look.dp(24) })
+    }
+
+    private fun showCover(on: Boolean) {
+        cover.visibility = if (on) View.VISIBLE else View.GONE
+        val hidden = if (on) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        pages.importantForAccessibility = hidden
+        main.importantForAccessibility = if (on || pages.childCount > 0) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else hidden
+        if (on) hideKeyboard()
+    }
+
     // ---- Insights -----------------------------------------------------------
 
-    private fun createProgressStrip(): LinearLayout {
-        val strip = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(8), dp(6))
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bar_divider))
-            visibility = View.GONE
-        }
-        progressText = TextView(this).apply {
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.bar_fg))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        }
-        strip.addView(progressText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        strip.addView(
-            Button(this).apply {
-                setText(R.string.insights_done)
-                isAllCaps = false
-                setOnClickListener { check?.finishList() }
-            },
+    private val insightsActions = object : InsightsPanel.Actions {
+        override fun check() = confirmCheck()
+        override fun openPost(code: String) = openOwnPost(code)
+        override fun openSettings() = showSettings()
+        override fun openPeople(title: String, people: List<Pair<String, String?>>) = showPeople(title, people)
+    }
+
+    private fun createProgressStrip(): LinearLayout = look.column().apply {
+        setBackgroundColor(look.surface)
+        val row = look.row().apply { setPadding(look.dp(16), look.dp(6), look.dp(8), look.dp(6)) }
+        progressText = look.text("", 14f)
+        row.fill(progressText)
+        fun small(label: Int, primary: Boolean, onClick: () -> Unit) = row.addView(
+            look.button(getString(label), primary, onClick),
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = look.dp(8) },
         )
-        strip.addView(
-            Button(this).apply {
-                setText(R.string.insights_stop)
-                isAllCaps = false
-                setOnClickListener { check?.stop() }
-            },
-        )
-        return strip
+        small(R.string.insights_stop, false) { check?.stop() }
+        small(R.string.insights_done, true) { check?.finishList() }
+        addView(row)
+        progressBar = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            progressTintList = android.content.res.ColorStateList.valueOf(look.accent)
+        }
+        addView(progressBar, LinearLayout.LayoutParams(MATCH_PARENT, look.dp(4)))
     }
 
     private fun showInsights(notice: String? = null) {
         if (check != null) return
         renderInsights(notice)
         insightsPanel.visibility = View.VISIBLE
-        insightsPanel.scrollTo(0, 0)
         updateBar()
     }
 
@@ -475,15 +706,15 @@ class MainActivity : AppCompatActivity() {
     private fun renderInsights(notice: String?) {
         lastNotice = notice
         val now = System.currentTimeMillis()
-        val st = store()
+        val st = store(wait = true)
         val current = st?.current()
-        val previous = st?.previous()
         val dms = st?.dms ?: DmHistory()
         val posts = st?.posts ?: PostLog()
         val timeline = st?.timeline ?: Timeline()
+        val today = LocalDate.now().toEpochDay()
         insightsPanel.render(
             InsightsPanel.State(
-                follow = current?.let { FollowInsights.from(it, previous) },
+                follow = current?.let { FollowInsights.from(it, st.previous()) },
                 checkedAt = current?.checkedAt,
                 notice = notice,
                 weekly = Weekly.from(now, timeline, dms, posts),
@@ -491,11 +722,11 @@ class MainActivity : AppCompatActivity() {
                 drifting = DmInsights.drifting(dms, now),
                 timeline = timeline,
                 posts = posts,
-                stories = st?.stories ?: io.github.sahilkoditkar.instadm.insights.StoryLog(),
+                stories = st?.stories ?: StoryLog(),
                 dms = dms,
                 followers = current?.takeIf { it.followersComplete }?.followers,
-                chatsTracked = dms.threads.size,
-                diagnostics = diagnostics(dms, posts, st?.stories),
+                detours = focus.lastDays(today),
+                topDetour = focus.top(today),
                 now = now,
             ),
         )
@@ -520,7 +751,7 @@ class MainActivity : AppCompatActivity() {
         val run = FollowCheck(checkHost, u)
         check = run
         // You're reading while you scroll; don't let the screen time out mid-list.
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.addFlags(FLAG_KEEP_SCREEN_ON)
         hideInsights()
         progressStrip.visibility = View.VISIBLE
         updateBar()
@@ -542,6 +773,8 @@ class MainActivity : AppCompatActivity() {
         override fun currentPath(): String? = currentUrl?.let { Uri.parse(it).path }
 
         override fun onProgress(step: FollowCheck.Step, count: Int, target: Int) {
+            progressBar.isIndeterminate = target <= 0
+            if (target > 0) { progressBar.max = target; progressBar.progress = count }
             progressText.text = when (step) {
                 FollowCheck.Step.OPENING_PROFILE -> getString(R.string.insights_progress_profile)
                 else -> {
@@ -558,11 +791,11 @@ class MainActivity : AppCompatActivity() {
             val u = checkUser
             check = null
             checkUser = null
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.clearFlags(FLAG_KEEP_SCREEN_ON)
             progressStrip.visibility = View.GONE
             val notice = when (outcome) {
                 is FollowCheck.Outcome.Done -> {
-                    if (u != null && u == username) store()?.saveCheck(outcome.snapshot)
+                    if (u != null && u == username) store(wait = true)?.saveCheck(outcome.snapshot)
                     health.worked(Feature.FOLLOW_CHECK, System.currentTimeMillis())
                     null
                 }
@@ -577,56 +810,103 @@ class MainActivity : AppCompatActivity() {
                     getString(R.string.insights_failed)
                 }
             }
-            if (!isFinishing && !isDestroyed) showInsights(notice) else updateBar()
+            if (isFinishing || isDestroyed) return
+            insightsPanel.show(InsightsPanel.Part.FOLLOWERS) // where the result is
+            showInsights(notice)
         }
     }
 
     // ---- Passive Insights: what the page noted while you were on your inbox,
     // your profile, your posts and their likes (see instadm-page.js) --------
 
-    private var store: InsightsStore? = null
+    private var storeLoad: Future<InsightsStore>? = null
+    private var storeUser: String? = null
     private var lastNotice: String? = null
     private var lastHarvestPage: String? = null
     private val harvestTotals = mutableMapOf<String, Int>()
+    private val pacer = HarvestPacer()
 
-    /** Insights storage for the account you're logged in as. */
-    private fun store(): InsightsStore? {
-        val u = username ?: return null
-        val s = store
-        if (s != null && storeUser == u) return s
+    /** Starts reading the saved Insights of the account you're logged in as, off the main thread. */
+    private fun loadStore() {
+        val u = username
+        if (u == storeUser && storeLoad != null) return
         storeUser = u
-        return InsightsStore(filesDir, u).also { store = it }
+        val dir = filesDir
+        storeLoad = u?.let { FILES.submit<InsightsStore> { InsightsStore(dir, it, FILES) } }
     }
-    private var storeUser: String? = null
 
-    private val harvestTick = object : Runnable {
-        override fun run() {
-            handler.postDelayed(this, HARVEST_MS)
-            val url = currentUrl
-            if (!UrlPolicy.isInstagram(url) || UrlPolicy.decide(url, url, username, hopProfile) != UrlPolicy.Decision.ALLOW) return
-            val u = username
-            val arg = if (u != null) "'$u'" else "null" // a validated username, safe to embed
-            webView.evaluateJavascript(
-                "(function(){var d=window.__instadm;if(!d||!d.health)return null;" +
-                    "return JSON.stringify({health:d.health(),harvest:($arg&&d.harvest)?d.harvest($arg):null})})()",
-            ) { raw ->
-                val now = System.currentTimeMillis()
-                val outer = try {
-                    if (raw != null && raw.startsWith("\"")) JSONObject(JSONArray("[$raw]").getString(0)) else null
-                } catch (_: Exception) { null }
-                if (outer == null) {
-                    health.missed(Feature.SCRIPT, now) // on Instagram, but the page script isn't there
-                } else {
-                    outer.optJSONObject("health")?.let { health.notePage(now, it, lastPageHealth); lastPageHealth = it }
-                    val json = if (outer.isNull("harvest")) null else outer.optString("harvest")
-                    if (json != null && u != null && u == username) {
-                        try { health.noteHarvest(now, JSONObject(json)) } catch (_: Exception) {}
-                        noteHarvestStats(json)
-                        if (store()?.harvest(json) == true && insightsPanel.visibility == View.VISIBLE) renderInsights(lastNotice)
-                    }
-                }
-                saveHealth()
+    /** That store; null without a username or, unless you [wait], while it's still being read. */
+    private fun store(wait: Boolean = false): InsightsStore? {
+        val load = storeLoad ?: return null
+        if (!wait && !load.isDone) return null
+        return try { load.get() } catch (_: Exception) { null }
+    }
+
+    private fun eraseInsights() {
+        storeLoad = null
+        val dir = File(filesDir, "insights")
+        FILES.execute { dir.deleteRecursively() } // after any write still waiting
+    }
+
+    private val harvestTick = Runnable { harvest() }
+
+    private fun harvestSoon(delay: Long) {
+        handler.removeCallbacks(harvestTick)
+        handler.postDelayed(harvestTick, delay)
+    }
+
+    /** Collects what the page script read, then sets when to look again (see [HarvestPacer]). */
+    private fun harvest() {
+        val url = currentUrl
+        if (!UrlPolicy.isInstagram(url) || decideHere(url) != UrlPolicy.Decision.ALLOW) {
+            return harvestSoon(pacer.next(HarvestPacer.Result.NOTHING_TO_READ))
+        }
+        val u = username
+        val store = store()
+        val arg = if (u != null && store != null) "'$u'" else "null" // a validated username, safe to embed
+        webView.evaluateJavascript(
+            "(function(){var d=window.__instadm;if(!d||!d.health)return null;" +
+                "return JSON.stringify({health:d.health(),harvest:($arg&&d.harvest)?d.harvest($arg):null})})()",
+        ) { raw ->
+            if (isDestroyed) return@evaluateJavascript
+            val result = readHarvest(raw, u, store)
+            saveHealth()
+            // The first look for your username ([refreshUsername]) can be too
+            // early on a slow phone or network. Without it nothing is saved.
+            if (username == null && isInbox(currentUrl)) {
+                findUsername(mayFetch = false) { if (it != null && resumed) { pacer.pageChanged(); harvestSoon(HarvestPacer.FAST_MS) } }
             }
+            // Not while the app is in the background: onResume starts it again.
+            if (resumed) harvestSoon(pacer.next(result))
+        }
+    }
+
+    private fun readHarvest(raw: String?, u: String?, store: InsightsStore?): HarvestPacer.Result {
+        val now = System.currentTimeMillis()
+        val outer = try {
+            if (raw != null && raw.startsWith("\"")) JSONObject(JSONArray("[$raw]").getString(0)) else null
+        } catch (_: Exception) { null }
+        if (outer == null) {
+            health.missed(Feature.SCRIPT, now) // on Instagram, but the page script isn't there
+            return HarvestPacer.Result.MISSED
+        }
+        var missed = false
+        outer.optJSONObject("health")?.let { missed = health.notePage(now, it, lastPageHealth); lastPageHealth = it }
+        val o = try {
+            if (outer.isNull("harvest")) null else JSONObject(outer.getString("harvest"))
+        } catch (_: Exception) { null }
+        if (o == null || store == null || u != username) {
+            return if (missed) HarvestPacer.Result.MISSED else HarvestPacer.Result.NOTHING_TO_READ
+        }
+        missed = health.noteHarvest(now, o) || missed
+        noteHarvestStats(o)
+        val changed = store.harvest(o)
+        if (changed && insightsPanel.visibility == View.VISIBLE) renderInsights(lastNotice)
+        return when {
+            changed -> HarvestPacer.Result.NEW
+            missed -> HarvestPacer.Result.MISSED
+            o.isNull("page") -> HarvestPacer.Result.NOTHING_TO_READ
+            else -> HarvestPacer.Result.SAME
         }
     }
 
@@ -694,18 +974,30 @@ class MainActivity : AppCompatActivity() {
         return lines.joinToString("\n")
     }
 
+    private val healthAgain: () -> Unit = { showHealth() }
+
     private fun showHealth() {
-        val report = healthReport()
-        AlertDialog.Builder(this)
-            .setTitle(R.string.health_title)
-            .setMessage(report + "\n\n" + getString(R.string.health_footer))
-            .setPositiveButton(R.string.health_copy) { _, _ ->
-                val cm = getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("InstaDM health", report))
-                Toast.makeText(this, R.string.health_copied, Toast.LENGTH_SHORT).show()
+        val page = RowsPage(look, getString(R.string.health_title), ::closePage).apply {
+            note(getString(R.string.health_footer))
+            Feature.entries.sortedBy { health.state(it).ordinal.let { o -> if (o == Health.State.SUSPECT.ordinal) -1 else o } }.forEach { f ->
+                val r = health.record(f)
+                val (dot, said) = when (health.state(f)) {
+                    Health.State.SUSPECT -> look.warn to getString(
+                        R.string.health_row_suspect,
+                        if (r.worked > 0) getString(R.string.health_last_worked, ago(r.worked)) else getString(R.string.health_never_worked),
+                    )
+                    Health.State.WORKING -> look.good to getString(R.string.health_row_working, ago(r.worked))
+                    Health.State.NOT_SEEN -> look.line to getString(R.string.health_row_not_seen)
+                }
+                status(dot, getString(healthLabels.getValue(f)), said)
             }
-            .setNegativeButton(R.string.health_close, null)
-            .show()
+            section(R.string.insights_what_was_read)
+            note(diagnostics())
+            action(getString(R.string.health_copy), getString(R.string.health_copy_note)) {
+                copy(healthReport() + "\n\n" + diagnostics(), R.string.health_copied)
+            }
+        }
+        showPage(page, healthAgain)
     }
 
     // ---- Update notice (optional, off by default; see UpdateCheck) ---------
@@ -718,7 +1010,7 @@ class MainActivity : AppCompatActivity() {
     private fun setUpdates(on: Boolean) {
         prefs().edit { putBoolean(KEY_UPDATES, on); remove(KEY_UPDATE_CHECKED) }
         if (on) checkForUpdate(manual = true)
-        else Toast.makeText(this, R.string.update_turned_off, Toast.LENGTH_SHORT).show()
+        else notice.show(getString(R.string.update_turned_off))
     }
 
     /** At most once a day on its own; [manual] checks now and says if there's nothing new. */
@@ -736,7 +1028,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     update != null && (manual || update.versionCode != prefs().getLong(KEY_UPDATE_DISMISSED, 0)) ->
                         showUpdate(update)
-                    manual -> Toast.makeText(
+                    manual -> Toast.makeText( // over Settings, where you turned it on
                         this,
                         if (json == null) R.string.update_offline else R.string.update_none,
                         Toast.LENGTH_SHORT,
@@ -757,17 +1049,76 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---- Moving Insights to another phone --------------------------------------
+
+    private val saveTo = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val text = store(wait = true)?.export()
+        if (uri == null || text == null) return@registerForActivityResult
+        FILES.execute {
+            val ok = try {
+                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                true
+            } catch (_: Exception) { false }
+            say(if (ok) R.string.export_done else R.string.export_failed)
+        }
+    }
+
+    private val readFrom = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val st = store(wait = true)
+        if (uri == null || st == null) return@registerForActivityResult
+        FILES.execute {
+            val text = try {
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    val bytes = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (bytes.size() <= MAX_IMPORT) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        bytes.write(buf, 0, n)
+                    }
+                    if (bytes.size() > MAX_IMPORT) "" else bytes.toString("UTF-8")
+                }
+            } catch (_: Exception) { "" }
+            handler.post {
+                if (isDestroyed) return@post
+                val done = st.import(text)
+                if (done == InsightsStore.Import.DONE && insightsPanel.visibility == View.VISIBLE) renderInsights(null)
+                say(when (done) {
+                    InsightsStore.Import.DONE -> R.string.import_done
+                    InsightsStore.Import.OTHER_ACCOUNT -> R.string.import_other
+                    InsightsStore.Import.NOT_A_BACKUP -> R.string.import_not_backup
+                })
+            }
+        }
+    }
+
+    private fun export() {
+        if (store(wait = true) == null) return say(R.string.export_no_account)
+        saveTo.launch("instadm-insights-${LocalDate.now()}.json")
+    }
+
+    private fun import() {
+        if (store(wait = true) == null) return say(R.string.export_no_account)
+        readFrom.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+    }
+
+    private fun say(res: Int) {
+        handler.post { Toast.makeText(applicationContext, res, Toast.LENGTH_SHORT).show() }
+    }
+
     /** Running counts of how the page's reading went, for "What InstaDM has read". */
-    private fun noteHarvestStats(json: String?) {
-        val o = try { org.json.JSONObject(json ?: return) } catch (_: Exception) { return }
+    private fun noteHarvestStats(o: JSONObject) {
         o.optString("page").takeIf { it.isNotEmpty() && !o.isNull("page") }?.let { lastHarvestPage = it }
         val st = o.optJSONObject("stats") ?: return
         st.keys().forEach { k -> harvestTotals[k] = (harvestTotals[k] ?: 0) + st.optInt(k) }
     }
 
     /** Counts only (no names), so it can be copied and shared to debug a reading. */
-    private fun diagnostics(dms: DmHistory, posts: PostLog, stories: io.github.sahilkoditkar.instadm.insights.StoryLog?): String {
-        val p = posts.posts.values
+    private fun diagnostics(): String {
+        val st = store(wait = true)
+        val dms = st?.dms ?: DmHistory()
+        val p = (st?.posts ?: PostLog()).posts.values
+        val stories = st?.stories
         return listOf(
             "chats: ${dms.threads.size} (with username ${dms.threads.values.count { it.user != null }}, " +
                 "multi-day ${dms.threads.values.count { it.days.size > 1 }})",
@@ -790,8 +1141,6 @@ class MainActivity : AppCompatActivity() {
     private val refreshUsername = Runnable { findUsername(mayFetch = false) {} }
 
     private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     // ---- Page script and navigation policy ---------------------------------
 
@@ -820,6 +1169,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun decide(url: String?) = UrlPolicy.decide(url, currentUrl, username, hopProfile)
 
+    /** Whether the page already on screen is one the app reads from. */
+    private fun decideHere(url: String?) = UrlPolicy.decide(url, url, username, hopProfile)
+
     /**
      * Someone else's profile you opened from a chat or your followers or
      * following list: you can come back to it from one of its posts or
@@ -843,13 +1195,19 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false // iframes (captcha etc.) are not navigation
             return when (decide(request.url.toString())) {
-                UrlPolicy.Decision.ALLOW -> false
+                UrlPolicy.Decision.ALLOW -> {
+                    // Never Instagram over plain http: ask for the https page instead.
+                    val secure = UrlPolicy.httpsVersion(request.url.toString())
+                    if (secure != null) view.loadUrl(secure)
+                    secure != null
+                }
                 UrlPolicy.Decision.TO_INBOX -> { view.loadUrl(UrlPolicy.INBOX); true }
                 UrlPolicy.Decision.BLOCK -> {
-                    if (storyLoopEnded(request.url.toString())) bounceBack(view) else showBlocked()
+                    val url = request.url.toString()
+                    if (storyLoopEnded(url)) bounceBack(view) else showBlocked(url)
                     true
                 }
-                UrlPolicy.Decision.EXTERNAL -> { openInBrowser(request.url); true }
+                UrlPolicy.Decision.EXTERNAL -> { openLink(request.url.toString()); true }
                 UrlPolicy.Decision.IGNORE -> true
             }
         }
@@ -859,7 +1217,8 @@ class MainActivity : AppCompatActivity() {
             // with history.pushState and never "loads" a page. Catch it here.
             when (decide(url)) {
                 UrlPolicy.Decision.ALLOW -> {
-                    if (UrlPolicy.isLogout(url)) saveUsername(null)
+                    noteLogout(url)
+                    if (!UrlPolicy.isSamePage(currentUrl, url)) { pacer.pageChanged(); harvestSoon(HarvestPacer.FAST_MS) }
                     currentUrl = url
                     noteTabEntry(view, url)
                     noteHop(url)
@@ -881,10 +1240,10 @@ class MainActivity : AppCompatActivity() {
                     // lists or another profile: just step back to the profile,
                     // keeping the way back to your chat.
                     hopProfile != null && UrlPolicy.profileUser(currentUrl) == hopProfile && view.canGoBack() -> {
-                        showBlocked()
+                        showBlocked(url)
                         view.goBack()
                     }
-                    else -> { if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
+                    else -> { if (!storyLoopEnded(url)) showBlocked(url); bounceBack(view) }
                 }
                 UrlPolicy.Decision.TO_INBOX, UrlPolicy.Decision.EXTERNAL,
                 UrlPolicy.Decision.IGNORE -> if (url != "about:blank") bounce(view, UrlPolicy.INBOX)
@@ -893,19 +1252,31 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             lastPageHealth = null // the page's counters start again
+            failedUrl = null
+            loadBar.progress = 0
+            loadBar.visibility = if (pageState.showing == PageState.Show.NOTHING) View.VISIBLE else View.GONE
             when (decide(url)) {
-                UrlPolicy.Decision.ALLOW -> if (UrlPolicy.isLogout(url)) saveUsername(null)
-                UrlPolicy.Decision.BLOCK -> { view.stopLoading(); if (!storyLoopEnded(url)) showBlocked(); bounceBack(view) }
+                UrlPolicy.Decision.ALLOW -> noteLogout(url)
+                UrlPolicy.Decision.BLOCK -> { view.stopLoading(); if (!storyLoopEnded(url)) showBlocked(url); bounceBack(view) }
                 else -> if (url != "about:blank") { view.stopLoading(); bounce(view, UrlPolicy.INBOX) }
             }
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
-            reveal(view)
+            reveal()
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) pageFailed(request.url.toString(), offline = error.errorCode in OFFLINE_ERRORS)
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame && response.statusCode >= 500) pageFailed(request.url.toString(), offline = false)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            reveal(view) // in case onPageCommitVisible didn't fire
+            loadBar.visibility = View.GONE
+            reveal() // in case onPageCommitVisible didn't fire
             pendingFallbackJs?.let { view.evaluateJavascript(it, null) }
             if (clearHistoryWhenLoaded && decide(url) == UrlPolicy.Decision.ALLOW) {
                 clearHistoryWhenLoaded = false
@@ -917,13 +1288,34 @@ class MainActivity : AppCompatActivity() {
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             // The page's renderer crashed or was killed for memory. Start over
-            // cleanly instead of letting the whole app crash.
-            recreate()
+            // cleanly instead of letting the whole app crash. If that keeps
+            // happening, stop and say so rather than flash forever.
+            val now = SystemClock.elapsedRealtime()
+            val again = now - lastRendererGone < 15_000
+            lastRendererGone = now
+            if (!again) { recreate(); return true }
+            content.removeView(view)
+            view.destroy()
+            webView = createWebView()
+            content.addView(webView, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            pageFailed(currentUrl ?: UrlPolicy.INBOX, offline = false)
             return true
         }
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, progress: Int) {
+            loadBar.progress = progress
+            if (progress >= 100) loadBar.visibility = View.GONE
+        }
+
+        /** Instagram's own unread count, from its page title: nothing is asked for. */
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            if (!UrlPolicy.isInstagram(view.url)) return
+            unread = Unread.fromTitle(title)
+            tabBar.unread(unread)
+        }
+
         override fun onShowFileChooser(
             webView: WebView,
             filePathCallback: ValueCallback<Array<Uri>>,
@@ -942,10 +1334,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun reveal(view: WebView) {
-        if (revealed) return
-        revealed = true
-        view.animate().alpha(1f).setDuration(220).start()
+    /** The page has something to show: take the loading outline away. */
+    private fun reveal() {
+        if (failedUrl != null || pageState.showing == PageState.Show.NOTHING) return
+        pageState.show(PageState.Show.NOTHING)
+        updateBar()
+    }
+
+    private fun pageFailed(url: String, offline: Boolean) {
+        failedUrl = url
+        loadBar.visibility = View.GONE
+        pageState.show(if (offline) PageState.Show.OFFLINE else PageState.Show.TROUBLE)
+        updateBar()
+    }
+
+    private fun retry() {
+        val url = failedUrl?.takeIf { decide(it) == UrlPolicy.Decision.ALLOW } ?: UrlPolicy.INBOX
+        failedUrl = null
+        pageState.show(PageState.Show.LOADING)
+        updateBar()
+        webView.loadUrl(url)
+    }
+
+    /**
+     * Opening the log-out page isn't yet being logged out (the page can fail,
+     * or be opened by mistake), and forgetting deletes your Insights. So wait
+     * for the log-in page that follows a real log-out.
+     */
+    private fun noteLogout(url: String?) {
+        if (UrlPolicy.isLogout(url)) logoutPending = true
+        else if (logoutPending && UrlPolicy.isLogin(url)) { logoutPending = false; saveUsername(null) }
     }
 
     /**
@@ -1113,11 +1531,57 @@ class MainActivity : AppCompatActivity() {
      */
     private fun storyLoopEnded(url: String?) = UrlPolicy.isStory(url) && UrlPolicy.isStory(currentUrl)
 
-    private fun showBlocked() {
-        val now = System.currentTimeMillis()
-        if (now - lastBlockToastAt < 2_000) return
-        lastBlockToastAt = now
-        Toast.makeText(this, R.string.blocked_toast, Toast.LENGTH_SHORT).show()
+    /** Says what was refused, and counts it for the focus card on Insights. */
+    private fun showBlocked(url: String?) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBlockNoticeAt < 2_000) return // one tap can be refused at two points
+        lastBlockNoticeAt = now
+        val kind = UrlPolicy.detour(url)
+        if (kind != UrlPolicy.Detour.LOGOUT) {
+            focus.add(LocalDate.now().toEpochDay(), kind)
+            prefs().edit { putString(KEY_FOCUS, focus.toJson()) }
+        }
+        notice.show(getString(when (kind) {
+            UrlPolicy.Detour.REELS -> R.string.blocked_reels
+            UrlPolicy.Detour.EXPLORE -> R.string.blocked_explore
+            UrlPolicy.Detour.FEED -> R.string.blocked_feed
+            UrlPolicy.Detour.STORIES -> R.string.blocked_stories
+            UrlPolicy.Detour.PROFILE -> R.string.blocked_profile
+            UrlPolicy.Detour.LOGOUT -> R.string.blocked_logout
+            else -> R.string.blocked_other
+        }))
+    }
+
+    private lateinit var focus: FocusLog
+
+    /** A link to another site: straight to your browser, unless something about it looks off. */
+    private fun openLink(url: String) {
+        val link = LinkSafety.inspect(url) ?: return
+        // Instagram's redirect can also lead back into Instagram: same rules as any page.
+        when (decide(link.url)) {
+            UrlPolicy.Decision.ALLOW -> return webView.loadUrl(link.url)
+            UrlPolicy.Decision.TO_INBOX -> return webView.loadUrl(UrlPolicy.INBOX)
+            UrlPolicy.Decision.BLOCK -> return showBlocked(link.url)
+            else -> {}
+        }
+        val uri = Uri.parse(link.url)
+        if (link.warnings.isEmpty() || !prefs().getBoolean(KEY_CHECK_LINKS, true)) return openInBrowser(uri)
+        val reasons = link.warnings.joinToString("\n") {
+            "• " + getString(when (it) {
+                LinkSafety.Warning.HIDDEN_HOST -> R.string.link_hidden_host
+                LinkSafety.Warning.LOOKALIKE_LETTERS -> R.string.link_lookalike
+                LinkSafety.Warning.PRETENDS_INSTAGRAM -> R.string.link_pretends
+                LinkSafety.Warning.IP_ADDRESS -> R.string.link_ip
+                LinkSafety.Warning.SHORTENED -> R.string.link_short
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.link_title)
+            .setMessage(getString(R.string.link_message, link.host, reasons))
+            .setPositiveButton(R.string.link_back, null)
+            .setNegativeButton(R.string.link_open) { _, _ -> openInBrowser(uri) }
+            .setNeutralButton(R.string.link_copy) { _, _ -> copy(link.url, R.string.copied) }
+            .show()
     }
 
     private fun openInBrowser(uri: Uri) {
@@ -1134,15 +1598,37 @@ class MainActivity : AppCompatActivity() {
         tabEntry?.let { outState.putInt(STATE_TAB_INDEX, it.first); outState.putString(STATE_TAB_URL, it.second) }
     }
 
+    private var resumed = false
+
+    override fun onStart() {
+        super.onStart()
+        webView.onResume()
+        // Coming back from the unlock screen itself is handled by its result.
+        if (!unlocking && lock.returned(SystemClock.elapsedRealtime())) {
+            showCover(true)
+            askToUnlock()
+        }
+        if (failedUrl != null) retry() // you may have been away turning Wi-Fi on
+    }
+
+    override fun onStop() {
+        super.onStop()
+        lock.left(SystemClock.elapsedRealtime())
+        if (check == null) webView.onPause() // no videos or animations behind your back
+    }
+
     override fun onResume() {
         super.onResume()
-        handler.removeCallbacks(harvestTick)
-        handler.postDelayed(harvestTick, HARVEST_MS)
+        resumed = true
+        pacer.pageChanged()
+        harvestSoon(HarvestPacer.FAST_MS)
         checkForUpdate(manual = false)
     }
 
     override fun onPause() {
         super.onPause()
+        resumed = false
+        harvest() // keep what was read since the last look
         handler.removeCallbacks(harvestTick)
         saveHealth()
         // A check survives the app going to the background or the screen
@@ -1162,15 +1648,36 @@ class MainActivity : AppCompatActivity() {
         const val MAX_BOUNCES = 4
         const val BOUNCE_WINDOW_MS = 10_000L
         const val PREFS = "instadm"
-        const val HARVEST_MS = 2_500L
         const val KEY_USERNAME = "username"
         const val KEY_HEALTH = "health"
         const val KEY_UPDATES = "updateNotice"
         const val KEY_UPDATE_CHECKED = "updateCheckedAt"
         const val KEY_UPDATE_DISMISSED = "updateDismissed"
+        const val KEY_FOCUS = "focus"
+        const val KEY_LOCK = "appLock"
+        const val KEY_HIDE_RECENTS = "hideRecents"
+        const val KEY_CHECK_LINKS = "checkLinks"
+        const val KEY_THEME = "theme"
+        const val MAX_IMPORT = 20_000_000
         const val STATE_TAB_INDEX = "tabEntryIndex"
         const val STATE_TAB_URL = "tabEntryUrl"
         /** Left over from the once-a-day limit of earlier builds; cleared on start. */
         val OLD_LIMIT_KEYS = listOf("insights_check_at", "insights_limited_at")
+
+        val THEMES = linkedMapOf(
+            AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM to R.string.theme_system,
+            AppCompatDelegate.MODE_NIGHT_NO to R.string.theme_light,
+            AppCompatDelegate.MODE_NIGHT_YES to R.string.theme_dark,
+        )
+
+        val OFFLINE_ERRORS = setOf(
+            WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT, WebViewClient.ERROR_IO,
+        )
+
+        /** All Insights files are read, written and deleted here, one after another. */
+        val FILES: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor()
+
+        /** When the page's renderer last died; kept across [recreate]. */
+        var lastRendererGone = -60_000L
     }
 }

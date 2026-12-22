@@ -41,7 +41,22 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false
+            // Smaller download, less code to load at start. Nothing here is
+            // found by name at run time, so the default rules are enough.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+
+    testOptions {
+        // Robolectric draws the real screens in unit tests (see ui/ tests).
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            // SHOTS=/some/dir ./gradlew testDebugUnitTest --tests '*ScreensTest' saves them as pictures.
+            it.systemProperty("shots", System.getenv("SHOTS") ?: "")
+            it.inputs.property("shots", System.getenv("SHOTS") ?: "")
         }
     }
 
@@ -62,6 +77,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.8.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     // Android's built-in org.json is a stub in local unit tests; use the real one.
     testImplementation("org.json:json:20240303")
 }

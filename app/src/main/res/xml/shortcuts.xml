@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app's icon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="insights"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_insights"
+        android:shortcutShortLabel="@string/tab_insights">
+        <intent
+            android:action="io.github.sahilkoditkar.instadm.INSIGHTS"
+            android:targetClass="io.github.sahilkoditkar.instadm.MainActivity"
+            android:targetPackage="io.github.sahilkoditkar.instadm" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="profile"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_profile"
+        android:shortcutShortLabel="@string/tab_profile">
+        <intent
+            android:action="io.github.sahilkoditkar.instadm.PROFILE"
+            android:targetClass="io.github.sahilkoditkar.instadm.MainActivity"
+            android:targetPackage="io.github.sahilkoditkar.instadm" />
+    </shortcut>
+</shortcuts>

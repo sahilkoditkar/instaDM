@@ -60,7 +60,7 @@ data class StoryLog(val stories: Map<String, Story> = emptyMap()) {
                 val id = o.optString("id").takeIf { ID.matches(it) } ?: return@mapNotNull null
                 Story(
                     id = id,
-                    date = o.optString("date").takeIf { !o.isNull("date") && PostLog.DATE.matches(it) },
+                    date = o.optString("date").takeIf { !o.isNull("date") && PostLog.isDate(it) },
                     count = if (o.isNull("count")) null else o.optInt("count"),
                     viewers = Snapshot.names(o.optJSONArray("viewers")),
                     firstSeen = o.optLong("seen"),

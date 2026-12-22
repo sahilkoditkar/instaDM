@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Every text colour is at least 4.5:1 on both background and surface (WCAG AA). -->
 <resources>
     <color name="background">#FFFFFF</color>
-    <color name="bar_fg">#FF111111</color>
-    <color name="bar_fg_dim">#FF8E8E8E</color>
-    <color name="bar_divider">#FFDBDBDB</color>
+    <color name="surface">#FFF6F4F6</color>
+    <color name="bar_fg">#FF161316</color>
+    <color name="bar_fg_dim">#FF696369</color>
+    <color name="bar_divider">#FFE4DFE4</color>
+    <color name="accent">#FFC2185B</color>
+    <color name="accent_soft">#FFFBE4EC</color>
+    <color name="on_accent">#FFFFFFFF</color>
+    <color name="good">#FF1B7A43</color>
+    <color name="warn">#FF9A4B00</color>
 </resources>

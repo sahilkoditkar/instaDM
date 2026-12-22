@@ -1,7 +1,5 @@
 package io.github.sahilkoditkar.instadm
 
-import java.net.URI
-
 /**
  * Decides what may load in the app. Instagram is allowed only for DMs and
  * the pages needed to log in; everything else on Instagram (feed, Reels,
@@ -22,7 +20,7 @@ import java.net.URI
  *   there. Only that one item: from it, every other post or profile is
  *   still refused.
  *
- * Pure Kotlin (java.net.URI, no Android types) so it is unit-tested.
+ * Pure Kotlin (see [WebAddress], no Android types) so it is unit-tested.
  */
 object UrlPolicy {
 
@@ -58,7 +56,8 @@ object UrlPolicy {
     private val ALLOWED_PATH_PREFIXES = listOf(
         "/direct/",
         "/accounts/",
-        "/two_factor",
+        "/two_factor/",
+        "/two_factor_authentication/",
         "/challenge/",
         "/auth_platform/",
     )
@@ -157,25 +156,18 @@ object UrlPolicy {
      *   stories open from it.
      */
     fun decide(url: String?, from: String? = null, username: String? = null, hop: String? = null): Decision {
-        if (url.isNullOrBlank()) return Decision.IGNORE
-        val uri = try {
-            URI(url.trim())
-        } catch (_: Exception) {
-            return Decision.IGNORE
-        }
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "https" && scheme != "http") return Decision.IGNORE
-        val host = uri.host?.lowercase() ?: return Decision.IGNORE
+        val address = WebAddress.parse(url) ?: return Decision.IGNORE
+        if (address.host == ACCOUNTS_CENTER) return Decision.ALLOW
+        if (address.host !in INSTAGRAM_HOSTS) return Decision.EXTERNAL
 
-        if (host == ACCOUNTS_CENTER) return Decision.ALLOW
-        if (host !in INSTAGRAM_HOSTS) return Decision.EXTERNAL
-
-        val path = uri.rawPath.orEmpty().ifEmpty { "/" }
+        val path = address.path
         if (path == "/") return Decision.TO_INBOX
+        // A log-out link someone sent you: tapping it in a chat must not log
+        // you out (or, with it, delete your Insights). Settings still can.
+        if (isLogoutPath(path) && instagramPath(from)?.let(::isDirectPath) == true) return Decision.BLOCK
         val normalized = if (path.endsWith("/")) path else "$path/"
-        val allowed = ALLOWED_PATH_PREFIXES.any { prefix ->
-            if (prefix.endsWith("/")) normalized.startsWith(prefix) else path.startsWith(prefix)
-        } && BLOCKED_ACCOUNTS_PAGES.none { normalized.startsWith("$it/") }
+        val allowed = ALLOWED_PATH_PREFIXES.any { normalized.startsWith(it) } &&
+            BLOCKED_ACCOUNTS_PAGES.none { normalized.startsWith("$it/") }
         if (allowed || isOwnPath(path, username)) return Decision.ALLOW
 
         // Someone's profile, one hop from a chat or your followers/following
@@ -197,9 +189,43 @@ object UrlPolicy {
         return if (fromOk) Decision.ALLOW else Decision.BLOCK
     }
 
-    /** The log-out page: the app forgets your username there. */
-    fun isLogout(url: String?): Boolean =
-        instagramPath(url)?.let { it == "/accounts/logout" || it.startsWith("/accounts/logout/") } == true
+    /** The log-out page. You're only logged out once [isLogin] follows it. */
+    fun isLogout(url: String?): Boolean = instagramPath(url)?.let(::isLogoutPath) == true
+
+    private fun isLogoutPath(path: String) = path == "/accounts/logout" || path.startsWith("/accounts/logout/")
+
+    /** The log-in page, shown when nobody is logged in. */
+    fun isLogin(url: String?): Boolean =
+        instagramPath(url)?.let { it == "/accounts/login" || it.startsWith("/accounts/login/") } == true
+
+    /** The same Instagram page over https, if [url] is plain http; else null. */
+    fun httpsVersion(url: String?): String? {
+        val a = WebAddress.parse(url) ?: return null
+        if (a.scheme != "http" || (a.host !in INSTAGRAM_HOSTS && a.host != ACCOUNTS_CENTER)) return null
+        return "https://${a.host}${a.path}" + (a.query?.let { "?$it" } ?: "")
+    }
+
+    /** The same page, whatever comes after its path. */
+    fun isSamePage(a: String?, b: String?): Boolean =
+        instagramPath(a)?.trimEnd('/').let { it != null && it == instagramPath(b)?.trimEnd('/') }
+
+    /** What kind of page was refused, for the message shown and the focus count. */
+    enum class Detour { REELS, EXPLORE, FEED, STORIES, PROFILE, POST, LOGOUT, OTHER }
+
+    fun detour(url: String?): Detour {
+        val path = instagramPath(url) ?: return Detour.OTHER
+        val seg = segments(path)
+        return when {
+            seg.isEmpty() -> Detour.FEED
+            isLogoutPath(path) -> Detour.LOGOUT
+            seg[0] == "explore" -> Detour.EXPLORE
+            seg[0] == "reels" || seg[0] == "reel" || seg.getOrNull(1) in setOf("reel", "reels") -> Detour.REELS
+            seg[0] == "stories" -> Detour.STORIES
+            sharedItemKey(path) != null -> Detour.POST
+            normalizeUsername(seg[0]) != null -> Detour.PROFILE
+            else -> Detour.OTHER
+        }
+    }
 
     const val SETTINGS = "https://www.instagram.com/accounts/edit/"
 
@@ -213,19 +239,16 @@ object UrlPolicy {
 
     /** The path of an Instagram https URL, or null for anything else. */
     private fun instagramPath(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        val uri = try { URI(url.trim()) } catch (_: Exception) { return null }
-        if (uri.scheme?.lowercase() != "https" && uri.scheme?.lowercase() != "http") return null
-        if (uri.host?.lowercase() !in INSTAGRAM_HOSTS) return null
-        return uri.rawPath.orEmpty().ifEmpty { "/" }
+        val a = WebAddress.parse(url) ?: return null
+        return if (a.host in INSTAGRAM_HOSTS) a.path else null
     }
 
     private val STORY_USER = Regex("[A-Za-z0-9._]{1,30}")
 
-    /** A story page (someone's stories or a highlight). */
     /** A single shared post, reel or story page (one that has its own address). */
     fun isSharedItem(url: String?): Boolean = instagramPath(url)?.let { sharedItemKey(it) } != null
 
+    /** A story page (someone's stories or a highlight). */
     fun isStory(url: String?): Boolean = instagramPath(url)?.let { sharedItemKey(it)?.startsWith("stories/") } == true
 
     /** Item types whose second segment is the item's code: /p/<code>/, /reel/<code>/, ... */

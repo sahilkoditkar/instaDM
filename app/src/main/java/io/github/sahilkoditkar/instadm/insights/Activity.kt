@@ -16,6 +16,9 @@ import java.time.ZoneId
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
 
+/** The calendar day where you are, not in Greenwich: a chat at 1 am is today's. */
+internal fun localDay(at: Long, zone: ZoneId): Long = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().toEpochDay()
+
 /** One chat row as the page script read it off your inbox. */
 data class InboxRow(
     val key: String,
@@ -54,12 +57,12 @@ data class DmThread(val key: String, val name: String, val user: String?, val la
  */
 data class DmHistory(val threads: Map<String, DmThread> = emptyMap()) {
 
-    fun record(rows: List<InboxRow>): DmHistory {
+    fun record(rows: List<InboxRow>, zone: ZoneId = ZoneId.systemDefault()): DmHistory {
         if (rows.isEmpty()) return this
         val out = threads.toMutableMap()
         for (r in rows) {
             val lastAt = r.at - r.agoSec * 1000
-            val day = Math.floorDiv(lastAt, DAY_MS)
+            val day = localDay(lastAt, zone)
             val old = out[r.key]
             out[r.key] = when {
                 old == null -> DmThread(r.key, r.name, r.user, lastAt, listOf(day))
@@ -106,8 +109,8 @@ object DmInsights {
     data class Ranked(val thread: DmThread, val activeDays: Int)
 
     /** Who you talk to most: days with activity in the last [windowDays], most first. */
-    fun circle(h: DmHistory, now: Long, windowDays: Int = 30, limit: Int = 10): List<Ranked> {
-        val from = Math.floorDiv(now, DAY_MS) - windowDays
+    fun circle(h: DmHistory, now: Long, windowDays: Int = 30, limit: Int = 10, zone: ZoneId = ZoneId.systemDefault()): List<Ranked> {
+        val from = localDay(now, zone) - windowDays
         return h.threads.values
             .map { Ranked(it, it.days.count { d -> d > from }) }
             .filter { it.activeDays > 0 }
@@ -178,7 +181,11 @@ data class PostLog(val posts: Map<String, Post> = emptyMap()) {
 
     companion object {
         val CODE = Regex("[A-Za-z0-9_-]{4,64}")
-        val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
+        private val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
+
+        /** A real calendar date: "2026-02-31" fits the pattern but would crash the screen later. */
+        fun isDate(s: String): Boolean =
+            DATE.matches(s) && try { LocalDate.parse(s); true } catch (_: Exception) { false }
 
         fun fromJson(text: String?): PostLog = try {
             val arr = JSONObject(text ?: return PostLog()).optJSONArray("posts") ?: JSONArray()
@@ -187,7 +194,7 @@ data class PostLog(val posts: Map<String, Post> = emptyMap()) {
                 val code = o.optString("code").takeIf { CODE.matches(it) } ?: return@mapNotNull null
                 Post(
                     code = code,
-                    date = o.optString("date").takeIf { !o.isNull("date") && DATE.matches(it) },
+                    date = o.optString("date").takeIf { !o.isNull("date") && isDate(it) },
                     reel = o.optBoolean("reel"),
                     likes = if (o.isNull("likes")) null else o.optInt("likes"),
                     comments = if (o.isNull("comments")) null else o.optInt("comments"),
@@ -330,7 +337,7 @@ data class Weekly(
             return Weekly(
                 gained = recent.flatMap { it.gained }.distinct(),
                 lost = recent.flatMap { it.lost }.distinct(),
-                talkedMost = DmInsights.circle(dms, now, windowDays = 7, limit = 3).map { it.thread.name },
+                talkedMost = DmInsights.circle(dms, now, windowDays = 7, limit = 3, zone = zone).map { it.thread.name },
                 drifting = DmInsights.drifting(dms, now, limit = Int.MAX_VALUE).size,
                 postsThisWeek = dated.count { !it.isBefore(today.minusDays(6)) && !it.isAfter(today) },
                 postsThisYear = dated.count { it.year == today.year },

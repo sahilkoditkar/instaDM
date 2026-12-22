@@ -1,39 +1,52 @@
 package io.github.sahilkoditkar.instadm.insights
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.annotation.SuppressLint
 import android.text.format.DateUtils
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
-import androidx.core.content.ContextCompat
 import io.github.sahilkoditkar.instadm.R
+import io.github.sahilkoditkar.instadm.UrlPolicy.Detour
+import io.github.sahilkoditkar.instadm.ui.BarChart
+import io.github.sahilkoditkar.instadm.ui.Look
+import io.github.sahilkoditkar.instadm.ui.Meter
+import io.github.sahilkoditkar.instadm.ui.add
+import io.github.sahilkoditkar.instadm.ui.fill
+import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * The Insights screen: a plain native page that sits over the WebView while
- * the Insights tab is selected. Everything on it is stored only on the phone.
+ * The Insights screen: a native page over the WebView while the Insights tab
+ * is selected, in four parts (Overview, Followers, Posts, Stories). Only the
+ * part on screen is built. Everything on it is stored only on the phone.
  *
- * Names are plain selectable text (copy works), not links: other people's
- * profiles stay blocked in this app. Your own posts can be tapped to open.
+ * Names don't open profiles: other people's profiles stay one hop from a
+ * chat or your lists. Your own posts can be tapped to open.
  */
-class InsightsPanel(
-    context: Context,
-    private val onCheck: () -> Unit,
-    private val onOpenPost: (String) -> Unit,
-) : ScrollView(context) {
+@SuppressLint("ViewConstructor")
+class InsightsPanel(private val look: Look, private val actions: Actions) : LinearLayout(look.context) {
+
+    interface Actions {
+        fun check()
+        fun openPost(code: String)
+        fun openSettings()
+        /** A list too long for this screen, with search. */
+        fun openPeople(title: String, people: List<Pair<String, String?>>)
+    }
+
+    enum class Part(val title: Int) {
+        OVERVIEW(R.string.part_overview), FOLLOWERS(R.string.part_followers), POSTS(R.string.part_posts), STORIES(R.string.part_stories),
+    }
 
     /** Everything the screen shows; built by the activity from [InsightsStore]. */
     data class State(
@@ -48,347 +61,388 @@ class InsightsPanel(
         val stories: StoryLog,
         val dms: DmHistory,
         val followers: Set<String>?,
-        val chatsTracked: Int,
-        val diagnostics: String,
+        /** Times turned back from the feed, Reels and so on: the last 7 days, oldest first. */
+        val detours: List<Int> = List(7) { 0 },
+        val topDetour: Detour? = null,
         val now: Long = System.currentTimeMillis(),
     )
 
-    private val column = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(16), dp(20), dp(24))
-    }
-    private val fg = ContextCompat.getColor(context, R.color.bar_fg)
-    private val dim = ContextCompat.getColor(context, R.color.bar_fg_dim)
-    private val line = ContextCompat.getColor(context, R.color.bar_divider)
+    var part = Part.OVERVIEW
+        private set
+    private var state: State? = null
+    private val chipScroll = HorizontalScrollView(context)
+    private val chips = mutableMapOf<Part, TextView>()
+    private val column = look.column().apply { setPadding(look.dp(20), look.dp(4), look.dp(20), look.dp(28)) }
+    private val scroll = ScrollView(context).apply { isFillViewport = true; addView(column) }
     private val dateFmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+    private val shortFmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    private val res get() = context.resources
 
     init {
-        setBackgroundColor(ContextCompat.getColor(context, R.color.background))
-        isFillViewport = true
-        addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        orientation = VERTICAL
+        setBackgroundColor(look.bg)
+        isClickable = true
+        addView(look.row().apply {
+            setPadding(look.dp(20), look.dp(8), look.dp(8), 0)
+            fill(look.heading(s(R.string.insights_title), 26f))
+            addView(look.iconButton(R.drawable.ic_settings, s(R.string.settings_title)) { actions.openSettings() }, LayoutParams(look.dp(48), look.dp(48)))
+        })
+        val row = look.row().apply { setPadding(look.dp(16), look.dp(4), look.dp(16), look.dp(8)) }
+        Part.entries.forEach { p ->
+            val chip = look.text(s(p.title), 14f, strong = true).apply {
+                gravity = Gravity.CENTER
+                minHeight = look.dp(48)
+                setPadding(look.dp(15), 0, look.dp(15), 0)
+                setOnClickListener { show(p) }
+            }
+            chips[p] = chip
+            row.addView(chip, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = look.dp(4) })
+        }
+        addView(chipScroll.apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        addView(scroll, LayoutParams(MATCH_PARENT, 0, 1f))
+        paintChips()
     }
 
+    fun show(p: Part) {
+        part = p
+        paintChips()
+        scroll.scrollTo(0, 0)
+        chips.getValue(p).let { chipScroll.smoothScrollTo(it.left - look.dp(40), 0) } // all of it, on narrow screens
+        build()
+    }
+
+    /** New numbers: redraws the part on screen, staying where you'd scrolled to. */
     fun render(s: State) {
+        if (state?.copy(now = s.now) == s && column.childCount > 0) return // nothing to redraw
+        state = s
+        build()
+    }
+
+    private fun paintChips() = chips.forEach { (p, chip) ->
+        val on = p == part
+        chip.setTextColor(if (on) look.accent else look.dim)
+        // The coloured pill is smaller than the 48dp that can be touched.
+        chip.background = android.graphics.drawable.InsetDrawable(
+            look.touchable(if (on) look.accentSoft else android.graphics.Color.TRANSPARENT, 18), 0, look.dp(6), 0, look.dp(6),
+        )
+        chip.setPadding(look.dp(15), 0, look.dp(15), 0)
+        chip.isSelected = on
+    }
+
+    private fun build() {
+        val s = state ?: return
         column.removeAllViews()
-        title(R.string.insights_title)
-        weekly(s)
-        dms(s)
-        followers(s)
-        posts(s)
-        stories(s)
-        heading(context.getString(R.string.insights_what_was_read))
-        small(s.diagnostics).apply {
-            setOnClickListener {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("InstaDM", s.diagnostics))
-                Toast.makeText(context, R.string.insights_copied, Toast.LENGTH_SHORT).show()
+        s.notice?.let {
+            column.add(look.card(look.accentSoft).apply {
+                add(look.text(it, 15f).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE })
+            }, look.dp(8))
+        }
+        when (part) {
+            Part.OVERVIEW -> overview(s)
+            Part.FOLLOWERS -> followers(s)
+            Part.POSTS -> posts(s)
+            Part.STORIES -> stories(s)
+        }
+    }
+
+    // ---- Overview: this week, your circle, drifting ---------------------------
+
+    private fun overview(s: State) {
+        focus(s)
+        val w = s.weekly
+        heading(s(R.string.insights_week_title))
+        val follow = s.follow
+        val tiles = listOf(
+            tile(
+                if (follow == null) "–" else signed(w.gained.size - w.lost.size),
+                if (follow == null) s(R.string.tile_followers_none) else s(R.string.tile_followers, w.gained.size, w.lost.size),
+            ) { show(Part.FOLLOWERS) },
+            tile(s.circle.size.toString(), plural(R.plurals.tile_circle, s.circle.size), null),
+            tile(w.drifting.toString(), plural(R.plurals.tile_drifting, w.drifting), null),
+            tile(w.postsThisWeek.toString(), s(R.string.tile_posts, w.postsThisYear)) { show(Part.POSTS) },
+        )
+        tiles.chunked(2).forEach { pair ->
+            column.add(look.row().apply {
+                gravity = Gravity.FILL
+                pair.forEachIndexed { i, t ->
+                    addView(t, LayoutParams(0, MATCH_PARENT, 1f).apply { if (i == 0) marginEnd = look.dp(10) })
+                }
+            }, look.dp(10))
+        }
+
+        heading(s(R.string.insights_circle_title))
+        if (s.circle.isEmpty()) {
+            empty(s(R.string.insights_circle_empty))
+        } else {
+            note(s(R.string.insights_circle_note))
+            val max = s.circle.maxOf { it.activeDays }.coerceAtLeast(1)
+            s.circle.forEach { r ->
+                person(r.thread.name, plural(R.plurals.days, r.activeDays), r.activeDays.toFloat() / max)
             }
         }
-    }
-
-    // ---- This week --------------------------------------------------------
-
-    private fun weekly(s: State) {
-        val w = s.weekly
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setStroke(dp(1), line) }
-        }
-        column.addView(card, params(top = 14))
-        fun add(text: String, bold: Boolean = false) = card.addView(
-            TextView(context).apply {
-                this.text = text
-                setTextColor(fg)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (bold) 16f else 14f)
-                if (bold) typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, if (bold) 0 else dp(4), 0, 0)
-            },
-        )
-        add(context.getString(R.string.insights_week_title), bold = true)
-        val lines = mutableListOf<String>()
-        if (w.gained.isNotEmpty() || w.lost.isNotEmpty()) {
-            lines += context.getString(R.string.insights_week_followers, w.gained.size, w.lost.size) +
-                (if (w.lost.isNotEmpty()) " (" + w.lost.take(3).joinToString(", ") { "@$it" } + (if (w.lost.size > 3) "…" else "") + ")" else "")
-        }
-        if (w.talkedMost.isNotEmpty()) lines += context.getString(R.string.insights_week_talked, w.talkedMost.joinToString(", "))
-        if (w.drifting > 0) lines += context.getString(R.string.insights_week_drifting, w.drifting)
-        if (w.postsThisYear > 0) lines += context.getString(R.string.insights_week_posts, w.postsThisWeek, w.postsThisYear)
-        if (lines.isEmpty()) lines += context.getString(R.string.insights_week_empty)
-        lines.forEach { add("• $it") }
-    }
-
-    // ---- DMs ----------------------------------------------------------------
-
-    private fun dms(s: State) {
-        heading(context.getString(R.string.insights_circle_title))
-        if (s.circle.isEmpty()) {
-            small(context.getString(R.string.insights_circle_empty))
-        } else {
-            list(s.circle.map { context.resources.getQuantityString(R.plurals.insights_circle_row, it.activeDays, it.thread.name, it.activeDays) })
-            if (s.chatsTracked > 0) small(context.getString(R.string.insights_circle_note))
-        }
-        heading(context.getString(R.string.insights_drifting_title))
+        heading(s(R.string.insights_drifting_title))
         if (s.drifting.isEmpty()) {
-            small(context.getString(R.string.insights_drifting_empty))
+            empty(s(R.string.insights_drifting_empty))
         } else {
-            list(s.drifting.map {
-                context.getString(R.string.insights_drifting_row, it.name, ago(it.lastAt, s.now))
-            })
+            note(s(R.string.insights_drifting_note))
+            s.drifting.forEach { person(it.name, weeksAgo(it.lastAt, s.now)) }
         }
     }
 
-    // ---- Followers --------------------------------------------------------
+    private fun focus(s: State) {
+        val total = s.detours.sum()
+        column.add(look.card(look.accentSoft).apply {
+            if (total == 0) {
+                add(look.heading(s(R.string.focus_none), 17f))
+                add(look.text(s(R.string.focus_none_note), 14f, look.dim), look.dp(4))
+                return@apply
+            }
+            add(look.heading(plural(R.plurals.focus_title, total), 17f))
+            s.topDetour?.let { d -> add(look.text(s(R.string.focus_top, s(d.label())), 14f, look.dim), look.dp(4)) }
+            val today = day(s.now)
+            val bars = s.detours.mapIndexed { i, n ->
+                today.minusDays(6L - i).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()) to n
+            }
+            add(BarChart(look, bars, highlight = 6, spoken = s(R.string.focus_spoken, s.detours.joinToString(", "))), look.dp(8))
+        }, look.dp(8))
+    }
+
+    private fun Detour.label() = when (this) {
+        Detour.REELS -> R.string.detour_reels
+        Detour.EXPLORE -> R.string.detour_explore
+        Detour.FEED -> R.string.detour_feed
+        Detour.STORIES -> R.string.detour_stories
+        Detour.PROFILE -> R.string.detour_profiles
+        else -> R.string.detour_other
+    }
+
+    private fun tile(value: String, label: String, onClick: (() -> Unit)?): View = look.card().apply {
+        add(look.text(value, 26f, strong = true))
+        add(look.text(label, 13.5f, look.dim), look.dp(2))
+        if (onClick != null) {
+            background = look.touchable(look.surface, 16)
+            setOnClickListener { onClick() }
+            look.asButton(this)
+        }
+    }
+
+    // ---- Followers ------------------------------------------------------------
 
     private fun followers(s: State) {
-        heading(context.getString(R.string.insights_followers_title))
         val i = s.follow
         if (i == null) {
-            body(context.getString(R.string.insights_intro))
-        } else {
-            val whenText = s.checkedAt?.let { ago(it, s.now) } ?: ""
-            body(context.getString(R.string.insights_summary, i.followerCount, i.followingCount, i.mutuals.size, whenText))
-            if (!i.complete) body(context.getString(R.string.insights_partial))
-            if (i.previousCheckAt == null) small(context.getString(R.string.insights_no_previous))
+            column.add(look.card().apply {
+                add(look.heading(s(R.string.insights_followers_start), 17f))
+                add(look.text(s(R.string.insights_intro), 15f), look.dp(6))
+                add(look.button(s(R.string.insights_check_now)) { actions.check() }, look.dp(16))
+            }, look.dp(8))
+            note(s(R.string.insights_how_it_works))
+            return
         }
-        s.notice?.let { body(it) }
-        column.addView(
-            Button(context).apply {
-                setText(R.string.insights_check_now)
-                isAllCaps = false
-                setOnClickListener { onCheck() }
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(8); bottomMargin = dp(8) },
-        )
-        small(context.getString(R.string.insights_how_it_works))
-        if (i != null) {
-            section(R.string.insights_not_following_back, i.notFollowingYouBack)
-            section(R.string.insights_you_dont_follow_back, i.youDontFollowBack)
-            i.unfollowedYouSinceLast?.let { section(R.string.insights_unfollowed_since, it) }
-            i.newFollowersSinceLast?.let { section(R.string.insights_new_since, it) }
-            section(R.string.insights_mutuals, i.mutuals)
+        column.add(look.row().apply {
+            listOf(
+                i.followerCount to s(R.string.insights_followers), i.followingCount to s(R.string.insights_following),
+                i.mutuals.size to s(R.string.insights_mutual),
+            ).forEach { (n, label) ->
+                fill(look.column().apply {
+                    add(look.text("%,d".format(n), 26f, strong = true))
+                    add(look.text(label, 13.5f, look.dim))
+                })
+            }
+        }, look.dp(10))
+        column.add(look.row().apply {
+            fill(look.text(s(R.string.insights_checked, s.checkedAt?.let { ago(it, s.now) } ?: ""), 14f, look.dim))
+            addView(look.button(s(R.string.insights_check_again)) { actions.check() }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }, look.dp(14))
+        if (!i.complete) note(s(R.string.insights_partial))
+
+        heading(s(R.string.insights_changes))
+        if (i.unfollowedYouSinceLast == null) note(s(R.string.insights_no_previous)) else {
+            group(R.string.insights_unfollowed_since, i.unfollowedYouSinceLast)
+            group(R.string.insights_new_since, i.newFollowersSinceLast.orEmpty())
         }
-        // Audience over time.
+        heading(s(R.string.insights_compare))
+        val since = s.timeline.oneWaySince
+        // Longest one-way first, with the date where a second check has given one.
+        group(
+            R.string.insights_not_following_back,
+            i.notFollowingYouBack.sortedBy { since[it] ?: Long.MAX_VALUE },
+        ) { n -> since[n]?.takeIf { s.timeline.events.isNotEmpty() }?.let { s(R.string.insights_since, dayText(it)) } }
+        group(R.string.insights_you_dont_follow_back, i.youDontFollowBack)
+        group(R.string.insights_mutuals, i.mutuals)
+
+        heading(s(R.string.insights_history_title))
         val events = s.timeline.events.reversed()
-        sub(context.getString(R.string.insights_history_title))
-        if (events.isEmpty()) {
-            small(context.getString(R.string.insights_history_empty))
-        } else {
-            list(events.map { e ->
-                val parts = mutableListOf<String>()
-                if (e.gained.isNotEmpty()) parts += e.gained.joinToString(" ") { "+@$it" }
-                if (e.lost.isNotEmpty()) parts += e.lost.joinToString(" ") { "−@$it" }
-                day(e.at) + ":  " + parts.joinToString("   ")
-            })
+        if (events.isEmpty()) empty(s(R.string.insights_history_empty))
+        events.take(6).forEach { e ->
+            column.add(look.card().apply {
+                add(look.row().apply {
+                    fill(look.text(dayText(e.at), 15f, strong = true))
+                    addView(look.text("+${e.gained.size}", 15f, look.good, strong = true))
+                    addView(look.text("−${e.lost.size}", 15f, look.warn, strong = true).apply { setPadding(look.dp(12), 0, 0, 0) })
+                })
+                if (e.gained.isNotEmpty()) add(look.text(s(R.string.history_joined, some(e.gained)), 14f, look.dim), look.dp(4))
+                if (e.lost.isNotEmpty()) add(look.text(s(R.string.history_left, some(e.lost)), 14f, look.dim), look.dp(4))
+                isClickable = true
+                background = look.touchable(look.surface, 16)
+                setOnClickListener {
+                    actions.openPeople(dayText(e.at), e.lost.map { "@$it" to s(R.string.history_left_short) } + e.gained.map { "@$it" to s(R.string.history_joined_short) })
+                }
+                look.asButton(this)
+            }, look.dp(10))
         }
-        val oneWay = s.timeline.oneWaySince.entries.sortedWith(compareBy({ it.value }, { it.key }))
-        if (oneWay.isNotEmpty() && s.timeline.events.isNotEmpty()) {
-            sub(context.getString(R.string.insights_oneway_title, oneWay.size))
-            list(oneWay.map { context.getString(R.string.insights_oneway_row, it.key, day(it.value)) })
-        }
+        note(s(R.string.insights_how_it_works))
     }
 
-    // ---- Posts --------------------------------------------------------------
+    private fun some(names: List<String>) = names.take(3).joinToString(", ") { "@$it" } +
+        if (names.size > 3) " " + s(R.string.and_more, names.size - 3) else ""
+
+    // ---- Posts ------------------------------------------------------------------
 
     private fun posts(s: State) {
-        heading(context.getString(R.string.insights_posts_title))
         val log = s.posts
-        if (log.posts.isEmpty()) {
-            small(context.getString(R.string.insights_posts_empty))
-            return
-        }
+        if (log.posts.isEmpty()) return empty(s(R.string.insights_posts_empty))
         val dated = PostInsights.dated(log)
         val undated = log.posts.size - dated.size
-        body(context.getString(R.string.insights_posts_summary, log.posts.size) +
-            if (undated > 0) " " + context.getString(R.string.insights_posts_undated, undated) else "")
+        note(plural(R.plurals.insights_posts_summary, log.posts.size) + if (undated > 0) " " + s(R.string.insights_posts_undated, undated) else "")
         val years = PostInsights.perYear(log)
         if (years.isNotEmpty()) {
-            val max = years.maxOf { it.second }
-            sub(context.getString(R.string.insights_posts_per_year))
-            list(years.map { (y, n) -> "$y  " + "▇".repeat(maxOf(1, n * 12 / max)) + "  $n" })
             val year = years.first().first
             val months = PostInsights.perMonth(log, year)
-            sub(context.getString(R.string.insights_posts_by_month, year))
-            list((0 until 12).filter { months[it] > 0 }.map { m ->
-                java.time.Month.of(m + 1).getDisplayName(TextStyle.SHORT, Locale.getDefault()) + "  " + "▇".repeat(months[m]) + "  ${months[m]}"
-            })
+            heading(s(R.string.insights_posts_by_month, year))
+            val bars = months.mapIndexed { m, n -> Month.of(m + 1).getDisplayName(TextStyle.NARROW_STANDALONE, Locale.getDefault()) to n }
+            val spoken = months.withIndex().filter { it.value > 0 }
+                .joinToString(", ") { (m, n) -> Month.of(m + 1).getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault()) + " $n" }
+            column.add(look.card().apply { add(BarChart(look, bars, spoken = spoken)) }, look.dp(10))
+            if (years.size > 1) {
+                heading(s(R.string.insights_posts_per_year))
+                val max = years.maxOf { it.second }
+                years.forEach { (y, n) -> meter(y.toString(), n.toString(), n.toFloat() / max) }
+            }
             PostInsights.longestGap(log)?.let { (a, b) ->
-                small(context.getString(R.string.insights_posts_gap, b.toEpochDay() - a.toEpochDay(), a.format(dateFmt), b.format(dateFmt)))
+                note(s(R.string.insights_posts_gap, b.toEpochDay() - a.toEpochDay(), a.format(dateFmt), b.format(dateFmt)))
             }
         }
-        val top = PostInsights.topPosts(log)
-        sub(context.getString(R.string.insights_top_posts))
-        if (top.isEmpty()) {
-            small(context.getString(R.string.insights_top_posts_empty))
-        } else {
-            top.forEach { p ->
-                val text = listOfNotNull(
-                    p.date?.let { LocalDate.parse(it).format(dateFmt) },
-                    p.likes?.let { context.resources.getQuantityString(R.plurals.insights_likes, it, it) },
-                    p.comments?.let { context.resources.getQuantityString(R.plurals.insights_comments, it, it) },
-                    if (p.reel) context.getString(R.string.insights_reel) else null,
-                ).joinToString(" · ")
-                column.addView(
-                    TextView(context).apply {
-                        this.text = "$text  ›"
-                        setTextColor(fg)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        setPadding(0, dp(6), 0, dp(6))
-                        setOnClickListener { onOpenPost(p.code) }
-                    },
-                    params(top = 0),
-                )
-            }
-            if (top.size < 3) small(context.getString(R.string.insights_top_posts_more))
-        }
-        PostInsights.bestDays(log)?.let { days ->
-            sub(context.getString(R.string.insights_best_days))
-            list(days.map { (d, avg) ->
-                d.getDisplayName(TextStyle.FULL, Locale.getDefault()) + "  " +
-                    context.resources.getQuantityString(R.plurals.insights_avg_likes, avg, avg)
+        heading(s(R.string.insights_top_posts))
+        val top = PostInsights.topPosts(log, limit = 5)
+        if (top.isEmpty()) empty(s(R.string.insights_top_posts_empty))
+        top.forEach { p ->
+            column.add(look.row().apply {
+                minimumHeight = look.dp(56)
+                background = look.touchable()
+                fill(look.column().apply {
+                    add(look.text(p.date?.let { LocalDate.parse(it).format(dateFmt) } ?: s(R.string.insights_no_date), 15f))
+                    val more = listOfNotNull(
+                        p.comments?.let { plural(R.plurals.insights_comments, it) },
+                        if (p.reel) s(R.string.insights_reel) else null,
+                    ).joinToString(" · ")
+                    if (more.isNotEmpty()) add(look.text(more, 13.5f, look.dim))
+                })
+                addView(look.text(p.likes?.let { plural(R.plurals.insights_likes, it) }.orEmpty(), 15f, strong = true), LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                addView(look.icon(R.drawable.ic_chevron, look.dim), LayoutParams(look.dp(20), look.dp(20)).apply { marginStart = look.dp(8) })
+                setOnClickListener { actions.openPost(p.code) }
+                look.asButton(this)
             })
         }
+        if (top.size in 1..2) note(s(R.string.insights_top_posts_more))
+        PostInsights.bestDays(log)?.let { days ->
+            heading(s(R.string.insights_best_days))
+            val max = days.maxOf { it.second }.coerceAtLeast(1)
+            days.forEach { (d, avg) ->
+                meter(d.getDisplayName(TextStyle.FULL, Locale.getDefault()), plural(R.plurals.insights_likes, avg), avg.toFloat() / max)
+            }
+        }
+        heading(s(R.string.insights_fans_title))
+        val read = PostInsights.withLikers(log).size
         val fans = PostInsights.topFans(log)
-        val readLikes = PostInsights.withLikers(log).size
-        sub(context.getString(R.string.insights_fans_title))
-        if (fans.isEmpty()) {
-            small(context.getString(R.string.insights_fans_empty))
-        } else {
-            list(fans.map { context.getString(R.string.insights_fan_row, it.name, it.liked, readLikes) })
-        }
-        val silent = s.followers?.let { PostInsights.silentFollowers(log, it) }
-        if (silent != null) {
-            section(R.string.insights_silent, silent)
-            small(context.getString(R.string.insights_silent_note, readLikes))
-        }
+        if (fans.isEmpty()) return empty(s(R.string.insights_fans_empty))
+        note(plural(R.plurals.insights_fans_note, read))
+        fans.take(5).forEach { person("@${it.name}", s(R.string.n_of_m, it.liked, read), it.liked.toFloat() / read) }
+        if (fans.size > 5) more(s(R.string.insights_fans_title), fans.map { "@${it.name}" to s(R.string.n_of_m, it.liked, read) })
+        s.followers?.let { PostInsights.silentFollowers(log, it) }?.let { group(R.string.insights_silent, it) }
     }
 
-    // ---- Building blocks --------------------------------------------------
-
-    // ---- Story viewers ------------------------------------------------------
+    // ---- Stories ------------------------------------------------------------------
 
     private fun stories(s: State) {
-        heading(context.getString(R.string.insights_stories_title))
         val read = StoryInsights.withViewers(s.stories)
-        if (read.isEmpty()) {
-            small(context.getString(R.string.insights_stories_empty))
-            return
-        }
-        body(context.resources.getQuantityString(R.plurals.insights_stories_summary, read.size, read.size))
+        if (read.isEmpty()) return empty(s(R.string.insights_stories_empty))
         StoryInsights.viewsTrend(s.stories)?.let { (last, before) ->
-            body(
-                if (before == null) context.getString(R.string.insights_stories_views, last)
-                else context.getString(R.string.insights_stories_views_vs, last, before),
-            )
+            column.add(look.text(plural(R.plurals.views, last), 26f, strong = true), look.dp(10))
+            column.add(look.text(
+                if (before == null) s(R.string.insights_stories_views) else s(R.string.insights_stories_views_vs, before), 14f, look.dim,
+            ))
         }
-        fun watchers(titleRes: Int, list: List<StoryInsights.Watcher>?) {
-            if (list == null) return
-            sub(context.getString(titleRes, list.size))
-            if (list.isEmpty()) small(context.getString(R.string.insights_stories_none))
-            else list(list.map { context.getString(R.string.insights_stories_row, it.name, it.seen, it.of) })
+        val counted = s.stories.stories.values.filter { it.count != null }.sortedBy { it.order }.takeLast(8)
+        if (counted.size > 1) {
+            heading(s(R.string.insights_stories_each))
+            val bars = counted.map { (it.date?.let { d -> LocalDate.parse(d).format(shortFmt) } ?: "") to it.count!! }
+            column.add(look.card().apply {
+                add(BarChart(look, bars, spoken = bars.joinToString(", ") { "${it.first} ${it.second}" }))
+            }, look.dp(10))
         }
+        fun watchers(title: Int, list: List<StoryInsights.Watcher>?) {
+            if (list != null) group(title, list.map { it.name }) { n -> list.first { it.name == n }.let { s(R.string.n_of_m, it.seen, it.of) } }
+        }
+        heading(s(R.string.insights_stories_who))
         watchers(R.string.insights_stories_regulars, StoryInsights.regulars(s.stories))
         watchers(R.string.insights_stories_silent, StoryInsights.silentWatchers(s.stories, s.dms, s.now))
         watchers(R.string.insights_stories_stopped, StoryInsights.stoppedWatching(s.stories))
-        if (read.size < 4) small(context.getString(R.string.insights_stories_more))
+        note(plural(R.plurals.insights_stories_summary, read.size) + if (read.size < 4) " " + s(R.string.insights_stories_more) else "")
     }
 
-    private fun ago(at: Long, now: Long): CharSequence =
-        DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS)
+    // ---- Building blocks --------------------------------------------------------
 
-    private fun day(at: Long): String =
-        java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(dateFmt)
+    private fun s(id: Int, vararg args: Any) = if (args.isEmpty()) context.getString(id) else context.getString(id, *args)
+    private fun plural(id: Int, n: Int) = res.getQuantityString(id, n, n)
+    private fun heading(t: String) = column.add(look.heading(t), look.dp(28))
+    private fun note(t: String) = column.add(look.text(t, 13.5f, look.dim), look.dp(8))
+    private fun empty(t: String) = column.add(look.card().apply { add(look.text(t, 15f, look.dim)) }, look.dp(10))
+    private fun signed(n: Int) = if (n > 0) "+$n" else if (n < 0) "−${-n}" else "0"
+    private fun ago(at: Long, now: Long): CharSequence = DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS)
+    private fun day(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
+    private fun dayText(at: Long): String = day(at).format(dateFmt)
 
-    private fun section(titleRes: Int, names: List<String>) {
-        sub(context.getString(titleRes, names.size))
-        if (names.isEmpty()) small(context.getString(R.string.insights_none)) else list(names.map { "@$it" })
+    private fun weeksAgo(at: Long, now: Long): String {
+        val days = ((now - at) / DateUtils.DAY_IN_MILLIS).toInt()
+        return if (days < 60) plural(R.plurals.weeks_quiet, days / 7) else plural(R.plurals.months_quiet, days / 30)
     }
 
-    /** A list of lines, the first [PREVIEW] shown, the rest behind "Show all". */
-    private fun list(items: List<String>) {
-        val text = TextView(context).apply {
-            setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setLineSpacing(dp(4).toFloat(), 1f)
-            setTextIsSelectable(true)
+    private fun person(name: String, note: String, share: Float? = null) = column.add(look.row().apply {
+        minimumHeight = look.dp(52)
+        addView(look.avatar(name))
+        fill(look.column().apply {
+            setPadding(look.dp(14), 0, 0, 0)
+            add(look.row().apply {
+                fill(look.text(name, 15.5f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(look.text(note, 14f, look.dim).apply { setPadding(look.dp(8), 0, 0, 0) })
+            })
+            share?.let { add(Meter(look, it), look.dp(5)) }
+        })
+    }, look.dp(4))
+
+    private fun meter(label: String, value: String, share: Float) = column.add(look.column().apply {
+        add(look.row().apply {
+            fill(look.text(label, 15f))
+            addView(look.text(value, 14f, look.dim))
+        })
+        add(Meter(look, share), look.dp(5))
+    }, look.dp(12))
+
+    /** "Don't follow you back   44 ›": opens the list with search. */
+    private fun group(title: Int, names: List<String>, note: (String) -> String? = { null }) = column.add(look.row().apply {
+        minimumHeight = look.dp(56)
+        fill(look.text(s(title), 15.5f))
+        addView(look.text("%,d".format(names.size), 16f, if (names.isEmpty()) look.dim else look.ink, strong = true))
+        if (names.isNotEmpty()) {
+            background = look.touchable()
+            addView(look.icon(R.drawable.ic_chevron, look.dim), LayoutParams(look.dp(20), look.dp(20)).apply { marginStart = look.dp(8) })
+            setOnClickListener { actions.openPeople(s(title), names.map { "@$it" to note(it) }) }
+            look.asButton(this)
         }
-        val more = TextView(context).apply {
-            setTextColor(dim)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        fun show(all: Boolean) {
-            text.text = (if (all) items else items.take(PREVIEW)).joinToString("\n")
-            more.visibility = if (all || items.size <= PREVIEW) View.GONE else View.VISIBLE
-            more.text = context.getString(R.string.insights_show_all, items.size)
-        }
-        more.setOnClickListener { show(all = true) }
-        show(all = false)
-        column.addView(text, params(top = 6))
-        column.addView(more, params(top = 0))
-    }
+    })
 
-    private fun title(res: Int) = column.addView(
-        TextView(context).apply {
-            setText(res)
-            setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            typeface = Typeface.DEFAULT_BOLD
-        },
-        params(top = 0),
+    private fun more(title: String, people: List<Pair<String, String?>>) = column.add(
+        look.button(s(R.string.show_all, people.size), primary = false) { actions.openPeople(title, people) }, look.dp(10), width = WRAP_CONTENT,
     )
-
-    /** A part of the screen: DMs, followers, posts. */
-    private fun heading(text: String) = column.addView(
-        TextView(context).apply {
-            this.text = text
-            setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-            typeface = Typeface.DEFAULT_BOLD
-        },
-        params(top = 28),
-    )
-
-    /** A list within a part. */
-    private fun sub(text: String) = column.addView(
-        TextView(context).apply {
-            this.text = text
-            setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.DEFAULT_BOLD
-        },
-        params(top = 18),
-    )
-
-    private fun body(text: String) = column.addView(
-        TextView(context).apply {
-            this.text = text
-            setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        },
-        params(top = 10),
-    )
-
-    private fun small(text: String): TextView {
-        val v = TextView(context).apply {
-            this.text = text
-            setTextColor(dim)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.START
-        }
-        column.addView(v, params(top = 8))
-        return v
-    }
-
-    private fun params(top: Int) = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-    ).apply { topMargin = dp(top) }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private companion object {
-        const val PREVIEW = 30
-    }
 }
