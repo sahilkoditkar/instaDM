@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="background">#000000</color>
-    <color name="bar_fg">#FFF5F5F5</color>
-    <color name="bar_fg_dim">#FF8E8E8E</color>
-    <color name="bar_divider">#FF262626</color>
+    <color name="background">#FF000000</color>
+    <color name="surface">#FF161417</color>
+    <color name="bar_fg">#FFF5F2F5</color>
+    <color name="bar_fg_dim">#FFA59EA6</color>
+    <color name="bar_divider">#FF2B272C</color>
+    <color name="accent">#FFFF7FA8</color>
+    <color name="accent_soft">#FF3A1826</color>
+    <color name="on_accent">#FF2A0412</color>
+    <color name="good">#FF6FD69A</color>
+    <color name="warn">#FFFFB168</color>
 </resources>

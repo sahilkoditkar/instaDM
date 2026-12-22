@@ -8,17 +8,38 @@ permissions:
   contents: read
 
 jobs:
+  # The script the app adds to Instagram's pages, in Chromium (WebView's engine).
+  page-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium
+      - run: |
+          failed=0
+          for t in tools/page-script-test/*.js; do
+            echo "== $t"
+            node "$t" || failed=1
+          done
+          exit $failed
+
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # to publish the signed APK as a release on main
+    outputs:
+      signed: ${{ steps.signed.outputs.signed }}
+      version_code: ${{ steps.signed.outputs.version_code }}
     env:
-      # Two repository secrets (Settings > Secrets and variables > Actions):
-      # the keystore file and its password. The key inside has the same
-      # password (PKCS12 keystores require that), and its name isn't secret.
-      # Without them the job still runs the tests and builds a debug APK.
-      KEYSTORE_B64: ${{ secrets.INSTADM_KEYSTORE_B64 }}
-      STORE_PASSWORD: ${{ secrets.INSTADM_STORE_PASSWORD }}
+      # Whether the two repository secrets are set (Settings > Secrets and
+      # variables > Actions): the keystore file and its password. The key
+      # inside has the same password (PKCS12 keystores require that), and its
+      # name isn't secret. Without them the job still runs the tests and
+      # builds a debug APK. The secrets themselves are given only to the one
+      # step that writes them down, not to the tests or the tools they run.
+      HAS_KEY: ${{ secrets.INSTADM_KEYSTORE_B64 != '' }}
       KEY_ALIAS: instadm
       # The certificate the installed app is signed with. A build signed with
       # anything else couldn't update it, so the job fails instead.
@@ -45,7 +66,10 @@ jobs:
           if-no-files-found: error
 
       - name: Set up release signing
-        if: env.KEYSTORE_B64 != ''
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.INSTADM_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.INSTADM_STORE_PASSWORD }}
         run: |
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/instadm.keystore"
           {
@@ -55,7 +79,8 @@ jobs:
             echo "keyPassword=$STORE_PASSWORD"
           } > keystore.properties
       - name: Build and check the signed APK
-        if: env.KEYSTORE_B64 != ''
+        id: signed
+        if: env.HAS_KEY == 'true'
         run: |
           ./gradlew --no-daemon assembleRelease
           cp app/build/outputs/apk/release/app-release.apk InstaDM.apk
@@ -66,28 +91,43 @@ jobs:
             exit 1
           fi
           echo "Signed with the app's key."
+          code=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging InstaDM.apk \
+            | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "version_code=$code" >> "$GITHUB_OUTPUT"
       - name: Remove the signing files
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/instadm.keystore"
       - uses: actions/upload-artifact@v7
-        if: env.KEYSTORE_B64 != ''
+        if: env.HAS_KEY == 'true'
         with:
           name: instadm-apk
           path: InstaDM.apk
           if-no-files-found: error
-      # Each push to main becomes a release, so the newest APK is always at
-      # https://github.com/sahilkoditkar/instaDM/releases/latest/download/InstaDM.apk
+
+  # Each push to main becomes a release, so the newest APK is always at
+  # https://github.com/sahilkoditkar/instaDM/releases/latest/download/InstaDM.apk
+  # Its own job, so that only this may write to the repository.
+  release:
+    needs: [build, page-script]
+    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: instadm-apk
       - name: Publish the release
-        if: env.KEYSTORE_B64 != '' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          CODE: ${{ needs.build.outputs.version_code }}
         # The app's optional update notice reads the versionCode line.
         run: |
-          code=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging InstaDM.apk \
-            | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
           gh release create "build-$GITHUB_RUN_NUMBER" InstaDM.apk \
             --target "$GITHUB_SHA" \
             --title "InstaDM build $GITHUB_RUN_NUMBER" \
             --notes "$(git log -1 --format=%s)
 
-          versionCode: $code"
+          versionCode: $CODE"

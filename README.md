@@ -25,7 +25,7 @@ blocked even if Instagram changes its buttons. The banner remover only acts on b
 pinned to the screen and never on anything containing the message box or a
 conversation, so it can't hide your chats.
 
-**Bottom bar:** Messages, Insights and Profile. It's a normal Android bar below the page,
+**Bottom bar:** Messages (with Instagram's own unread count), Insights and Profile. It's a normal Android bar below the page,
 not something drawn over Instagram's site, and it only appears on the inbox, your
 profile (including its Saved tab) and Insights; it hides inside a chat and while the keyboard is open.
 Your Saved is the Saved tab on your profile, as in Instagram itself.
@@ -43,14 +43,20 @@ far is lost. Results stay on the phone and are deleted when you log out.
 
 A list counts as complete when the count on your profile is reached, or when you tap Done
 having read at least 95% of it (deactivated accounts are counted but not listed); "who
-stopped following you" is only worked out from complete lists. If Instagram shows "try
+stopped following you" is only worked out from complete lists (a check you end early doesn't
+break the comparison: the next complete one is compared with the last complete one). If Instagram shows "try
 again later", reading stops and nothing is saved.
 
 **Insights, the rest.** All of it is read off pages you're already on, never by
 scrolling or requesting anything, and stored only on the phone:
 
-- **This week:** a card at the top: follower changes, who you talked to most, how many
-  friends are drifting, posts this week and this year.
+Insights has four parts: Overview, Followers, Posts and Stories. Long lists open on their own
+page with search and *Copy all*.
+
+- **Detours:** how often InstaDM turned you back from Reels, Explore, the feed and so on
+  this week, by day. Counts only, never which page.
+- **This week:** follower changes, how many people you talk to, how many friends are
+  drifting, posts this week and this year.
 - **Your circle and Drifting:** while you're on your inbox, InstaDM notes each chat's name
   and when it was last active ("2h", "3w"), never message text. Each time a chat moves on,
   that's a day you talked. Your circle is who you talked to on the most days in the last
@@ -67,8 +73,8 @@ scrolling or requesting anything, and stored only on the phone:
   stories: who watches nearly every one, who watches most but isn't in your chats lately,
   who stopped watching, and whether views are going up or down. Only stories whose list you
   open count, and Instagram keeps that list for about two days.
-- **What InstaDM has read:** counts only, tap to copy, to check a reading against what
-  you see.
+- **What InstaDM has read:** at the bottom of App health: counts only, to check a reading
+  against what you see.
 
 The names are plain text you can copy; tapping them doesn't open profiles. The code is in the
 [`insights`](app/src/main/java/io/github/sahilkoditkar/instadm/insights) package and the
@@ -88,9 +94,25 @@ forgotten when you log out, and stored only on the phone. Only if detection fail
 the app ask you to type it. Instagram's own page names (`explore`, `reels`, ...) are
 never accepted as usernames, so they can't be used to unlock those pages.
 
-**Settings:** long-press Profile for a menu with *Instagram settings* (edit
-profile, privacy, blocked accounts, close friends, notifications, Accounts Center for
-password and security) and your username. Instagram's own menu on your profile works too.
+**Settings:** the button at the top of Insights, or a long press on Profile:
+
+- *Account:* your username, and Instagram's own settings (edit profile, privacy, blocked
+  accounts, close friends, notifications, Accounts Center for password and security).
+- *Privacy:* **App lock** (the phone's own fingerprint, face or PIN screen, when the app
+  starts and after a minute away), **Hide in recent apps**, and **Check suspicious links**.
+- *App:* light, dark or same as the phone; the update notice; App health.
+- *Your data:* save Insights to a file and bring it back (Android's own backup is off for
+  this app, since it would copy your login too), erase Insights, or log out and erase everything.
+
+**Links to other sites** open in your browser. Instagram's redirect (`l.instagram.com`) is
+undone and tracking codes (`fbclid`, `igsh`, `utm_…`) removed first. If an address looks made
+to fool you (a hidden real site, look-alike letters, Instagram's name on someone else's site, a
+bare number, a short link), InstaDM shows you the real site and asks. It works that out from the
+address alone; nothing is looked up. See [`LinkSafety.kt`](app/src/main/java/io/github/sahilkoditkar/instadm/LinkSafety.kt).
+A log-out link tapped in a chat is refused.
+
+**Offline:** instead of the browser's error page you get a "Try again" screen, and Insights
+keeps working. The app tries again by itself when you come back to it.
 
 **Profiles, one hop:** tap someone's name or picture in a chat, or in your own followers
 or following list, and their profile opens: bio, counts, story ring and posts, each post
@@ -117,7 +139,7 @@ or list you came from. Highlights open one at a time.
    the list.
 5. With nothing to retrace, Back goes to Messages.
 
-**App health:** long-press Profile → *App health* shows when each part of the app last
+**App health:** Settings → *App health* shows when each part of the app last
 worked: the page script, hiding Instagram's tab bar, removing banners, finding your
 username, the reel lock, 2× speed, Back closing a reel, stories, shared posts, one-hop
 profiles, and each Insights reader (including story viewers). A part that was on the right page and found nothing about 12 times in a
@@ -125,7 +147,7 @@ row (half a minute) is marked *may have stopped working*, which usually means In
 changed its website. *Copy report* copies the list with app, Android and WebView versions,
 and no names or messages, to paste when asking for a fix. Kept on the phone only.
 
-**Update notice (optional, off by default):** long-press Profile → *Update notice*. When
+**Update notice (optional, off by default):** Settings → *Update notice*. When
 on, the app asks GitHub at most once a day for the newest release of this repository and,
 if it's newer than the one installed, offers to download it. Install it over the current
 app: you stay logged in. It's the app's only request to anywhere but Instagram, and it
@@ -167,7 +189,23 @@ no analytics.
 Requires JDK 17+ and the Android SDK (platform 36).
 
 ```bash
-./gradlew testReleaseUnitTest assembleRelease
+./gradlew testDebugUnitTest assembleRelease
+```
+
+The tests include the real screens, drawn by Robolectric; to save them as pictures:
+
+```bash
+SHOTS=/tmp/shots ./gradlew testDebugUnitTest --tests '*ScreensTest'
+```
+
+The page script has its own tests and measurements (Node and Playwright):
+
+```bash
+for t in tools/page-script-test/*.js; do node "$t"; done
+```
+
+```bash
+node tools/perf/inbox.js
 ```
 
 To sign the release build, create `keystore.properties` at the repo root (git-ignored):

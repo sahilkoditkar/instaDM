@@ -42,7 +42,7 @@
     // App-like polish. Only broad, layout-neutral rules (opacity, the
     // pop-up's own transform), so nothing moves or breaks if Instagram
     // restructures its page.
-    '* { -webkit-tap-highlight-color: transparent; }' +
+    'html { -webkit-tap-highlight-color: transparent; }' + // inherited by everything
     '@keyframes instadm-fade { from { opacity: 0; } to { opacity: 1; } }' +
     '@keyframes instadm-pop { from { opacity: 0; transform: translateY(12px) scale(.98); }' +
     ' to { opacity: 1; transform: none; } }' +
@@ -60,6 +60,10 @@
       '\\b(better|best|easier|more) (in|on) the (instagram )?app\\b',
     'i'
   );
+  // Every phrase above has one of these in it; checking for them first skips
+  // the slow pattern for nearly all the text on the page.
+  var APP_WORD = /app|instagram/i;
+  function appText(t) { return APP_WORD.test(t) && APP_TEXT.test(t); }
   var DISMISS_TEXT = new RegExp(
     '^(not now|close|dismiss|no,? thanks|cancel|' +
       '(continue|stay) (in|on|with) (the )?(browser|web|website|mobile web)|' +
@@ -112,7 +116,7 @@
   function isAppOrDismissControl(el) {
     var t = textOf(el);
     var label = el.getAttribute('aria-label') || '';
-    return APP_TEXT.test(t) || DISMISS_TEXT.test(t) || DISMISS_TEXT.test(label) ||
+    return appText(t) || DISMISS_TEXT.test(t) || DISMISS_TEXT.test(label) ||
       /^(close|dismiss)$/i.test(label) || t === '×' || t === '✕';
   }
 
@@ -361,14 +365,14 @@
   function collectMatches(root, out) {
     if (root.nodeType === 3) {
       var tv = root.nodeValue;
-      if (tv && tv.length <= MAX_MATCH_TEXT && APP_TEXT.test(tv)) out.push(root);
+      if (tv && tv.length <= MAX_MATCH_TEXT && appText(tv)) out.push(root);
       return;
     }
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, editableFilter, false);
     var node;
     while ((node = walker.nextNode())) {
       var v = node.nodeValue;
-      if (v && v.length <= MAX_MATCH_TEXT && APP_TEXT.test(v)) out.push(node);
+      if (v && v.length <= MAX_MATCH_TEXT && appText(v)) out.push(node);
     }
   }
 
@@ -417,7 +421,7 @@
   function schedule() {
     if (pending) return;
     pending = true;
-    setTimeout(function () { pending = false; scan(); }, 250);
+    setTimeout(function () { pending = false; scan(); checkViewer(); }, 250);
   }
 
   // ---- Gentle fade when moving between the inbox and a chat ----------------
@@ -436,6 +440,7 @@
     if (location.pathname === lastPath) return;
     lastPath = location.pathname;
     setTimeout(fadeMain, 30); // let the new page render first
+    checkViewerSoon();
     tabCheck = true; // the new page may bring Instagram's tab bar back
     schedule();
   }
@@ -489,6 +494,7 @@
     touchStart = t ? { x: t.clientX, y: t.clientY } : null;
     var video = fullScreenVideo();
     lock = video ? { scrollers: scrollersAround(video) } : null;
+    watchSwipes(!!video);
   }, { capture: true, passive: true });
 
   function blockVerticalMove(e, x, y) {
@@ -501,11 +507,38 @@
     }
   }
 
-  document.addEventListener('touchmove', function (e) {
+  function onTouchMove(e) {
     var t = e.touches[0];
     if (t) holdMoved(t); // before the lock below can swallow the move
     if (t) blockVerticalMove(e, t.clientX, t.clientY);
-  }, { capture: true, passive: false });
+  }
+
+  // A touchmove listener that may cancel the move makes the phone ask the
+  // page before every bit of scrolling, so a busy page means jerky chats. So
+  // it can only cancel while a viewer is open; the rest of the time it just
+  // listens and chats scroll on their own thread. The viewer is noticed when
+  // its video starts, when the page changes, or at the latest on the first
+  // touch (and that touch's scroll is still put back, below).
+  var cancelling = null;
+  function watchSwipes(on) {
+    if (on === cancelling) return;
+    cancelling = on;
+    document.removeEventListener('touchmove', onTouchMove, true);
+    document.addEventListener('touchmove', onTouchMove, { capture: true, passive: !on });
+    document.removeEventListener('wheel', onWheel, true);
+    if (on) document.addEventListener('wheel', onWheel, { capture: true, passive: false });
+  }
+  function checkViewer() {
+    if (cancelling || document.getElementsByTagName('video').length) watchSwipes(!!fullScreenVideo());
+  }
+  function checkViewerSoon() { // viewers slide in: look again once they have
+    setTimeout(checkViewer, 60);
+    setTimeout(checkViewer, 500);
+  }
+  ['loadedmetadata', 'play', 'playing'].forEach(function (type) {
+    document.addEventListener(type, checkViewerSoon, { capture: true, passive: true });
+  });
+  window.addEventListener('resize', checkViewerSoon, { passive: true });
 
   document.addEventListener('pointermove', function (e) {
     if (e.pointerType === 'touch') blockVerticalMove(e, e.clientX, e.clientY);
@@ -523,9 +556,10 @@
     }
   }, { capture: true, passive: true });
 
-  document.addEventListener('wheel', function (e) {
+  function onWheel(e) {
     if (fullScreenVideo() && e.cancelable) e.preventDefault();
-  }, { capture: true, passive: false });
+  }
+  watchSwipes(false);
 
   // ---- Reading your own followers / following list (Insights) ---------------
   // Only while you're doing an Insights check. The app opens your own
@@ -696,6 +730,16 @@
     return null;
   }
 
+  // Tapping the tab you're on: back to the top of the page or its main list.
+  window.__instadm.toTop = function () {
+    var smooth = !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+    for (; el; el = el.parentElement) {
+      if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+    }
+    window.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+  };
+
   window.__instadm.overlayOpen = function (dialogsOnly) {
     return !!(topDialog() || (!dialogsOnly && fullScreenVideo()));
   };
@@ -738,6 +782,10 @@
   }
   resetHarvest();
 
+  // Inbox rows already read, and the text they had: measuring a row's text
+  // makes the browser lay the page out, so only rows that changed are read.
+  var rowText = typeof WeakMap === 'function' ? new WeakMap() : null;
+
   function passivePage(me) {
     var raw = location.pathname, p = raw.replace(/\/+$/, '') + '/';
     if (/^\/direct\/inbox\//i.test(p)) return { kind: 'inbox' };
@@ -774,6 +822,13 @@
       if (el.closest('nav, header, [role="navigation"], [data-instadm-tabbar], [role="dialog"]')) continue;
       var img = el.querySelector('img');
       if (!img) continue;
+      var raw = el.textContent;
+      var known = rowText && rowText.get(el);
+      if (known && known.raw === raw && known.alt === img.getAttribute('alt')) {
+        if (known.row) st.inboxRows++; // still there, nothing new to report
+        continue;
+      }
+      if (rowText) rowText.set(el, known = { raw: raw, alt: img.getAttribute('alt'), row: false });
       var text = el.innerText || '';
       if (!text || text.length > 400) continue;
       var lines = text.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
@@ -788,6 +843,7 @@
       var name = lines[0].slice(0, 80);
       var key = id ? 't:' + id[1] : (user ? 'u:' + user : 'n:' + name.toLowerCase());
       if (!harvestBuf.inbox[key]) { st.inboxRows++; if (user) st.inboxFromPicture++; }
+      if (known) known.row = true;
       harvestBuf.inbox[key] = { key: key, name: name, user: user, agoSec: ago.sec, unitSec: ago.unit, at: Date.now() };
     }
   }
@@ -924,13 +980,20 @@
     } catch (e) { /* never break the page */ }
   }
 
+  // While you scroll, read in the browser's spare moments, never mid-frame.
+  var idle = window.requestIdleCallback || function (f) { return setTimeout(f, 50); };
+  var readQueued = false;
   document.addEventListener('scroll', function () {
-    if (passiveMe !== null && Date.now() - passiveLast > 300) passiveRead();
+    if (passiveMe === null || readQueued || Date.now() - passiveLast <= 300) return;
+    readQueued = true;
+    idle(function () { readQueued = false; passiveRead(); }, { timeout: 400 });
   }, { capture: true, passive: true });
 
   // Called by the app every few seconds: what was read since the last call.
   window.__instadm.harvest = function (me) {
-    passiveMe = cleanName(me) || '';
+    var name = cleanName(me) || '';
+    if (name !== passiveMe && rowText) rowText = new WeakMap(); // another account: read it all again
+    passiveMe = name;
     passiveRead();
     var b = harvestBuf;
     var out = { page: (passivePage(passiveMe) || {}).kind || null, stats: b.stats, grid: [], inbox: [], post: b.post,

@@ -17,6 +17,12 @@ object UpdateCheck {
 
     data class Update(val versionCode: Long, val title: String, val apkUrl: String, val pageUrl: String)
 
+    /** Downloads must come from this repository's own releases, not just any page on GitHub. */
+    private const val RELEASES = "https://github.com/sahilkoditkar/instaDM/releases/"
+
+    /** GitHub's answer is a few KB; anything huge isn't it. */
+    private const val MAX_ANSWER = 1_000_000
+
     private val VERSION = Regex("""versionCode:\s*(\d+)""")
 
     /** The release in GitHub's [json], if it is newer than [installed]. */
@@ -30,8 +36,8 @@ object UpdateCheck {
             val a = assets.optJSONObject(i) ?: continue
             if (a.optString("name").endsWith(".apk")) { apk = a.optString("browser_download_url"); break }
         }
-        if (apk.isNullOrEmpty() || !apk.startsWith("https://github.com/")) return null
-        val page = o.optString("html_url").takeIf { it.startsWith("https://github.com/") } ?: apk
+        if (apk.isNullOrEmpty() || !apk.startsWith(RELEASES, ignoreCase = true)) return null
+        val page = o.optString("html_url").takeIf { it.startsWith(RELEASES, ignoreCase = true) } ?: apk
         return Update(code, o.optString("name").ifEmpty { o.optString("tag_name") }.take(80), apk, page)
     }
 
@@ -43,11 +49,22 @@ object UpdateCheck {
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("User-Agent", "InstaDM")
         try {
-            if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
+            if (c.responseCode == 200) c.inputStream.bufferedReader().use(::readCapped) else null
         } finally {
             c.disconnect()
         }
     } catch (_: Exception) {
         null
+    }
+
+    internal fun readCapped(r: java.io.Reader): String? {
+        val out = StringBuilder()
+        val buf = CharArray(8_192)
+        while (true) {
+            val n = r.read(buf)
+            if (n < 0) return out.toString()
+            out.append(buf, 0, n)
+            if (out.length > MAX_ANSWER) return null
+        }
     }
 }

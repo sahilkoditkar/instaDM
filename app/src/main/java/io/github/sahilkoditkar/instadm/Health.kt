@@ -63,7 +63,11 @@ class Health(saved: String? = null) {
         dirty = true
     }
 
+    /** All misses since this was created. */
+    private var misses = 0
+
     fun missed(f: Feature, now: Long) {
+        misses++
         val r = record(f)
         records[f] = r.copy(misses = r.misses + 1, lastMiss = now)
         if (r.misses + 1 <= MISS_LIMIT || now - r.lastMiss >= 60_000) dirty = true
@@ -90,9 +94,10 @@ class Health(saved: String? = null) {
     /**
      * What the page script reported this tick (see health() in
      * instadm-page.js), compared with the tick before. Its counters start
-     * again from 0 when a page loads.
+     * again from 0 when a page loads. True if a part missed.
      */
-    fun notePage(now: Long, page: JSONObject, previous: JSONObject?) {
+    fun notePage(now: Long, page: JSONObject, previous: JSONObject?): Boolean {
+        val before = misses
         // Changed since last tick (a smaller number means the page reloaded
         // and it has happened again since).
         fun grew(key: String): Boolean {
@@ -106,10 +111,12 @@ class Health(saved: String? = null) {
         if (grew("removed")) worked(Feature.BANNERS, now)
         if (grew("reelSwipesBlocked")) worked(Feature.REEL_LOCK, now)
         if (grew("speedHolds")) worked(Feature.SPEED, now)
+        return misses > before
     }
 
-    /** What the Insights readers got this tick (harvest() in instadm-page.js). */
-    fun noteHarvest(now: Long, harvest: JSONObject) {
+    /** What the Insights readers got this tick (harvest() in instadm-page.js). True if one missed. */
+    fun noteHarvest(now: Long, harvest: JSONObject): Boolean {
+        val before = misses
         val st = harvest.optJSONObject("stats")
         when (harvest.optString("page")) {
             "inbox" -> if ((st?.optInt("inboxRows") ?: 0) > 0) worked(Feature.INBOX_READER, now) else missed(Feature.INBOX_READER, now)
@@ -127,6 +134,7 @@ class Health(saved: String? = null) {
                 if (names > 0) worked(Feature.LIKES_READER, now) else missed(Feature.LIKES_READER, now)
             }
         }
+        return misses > before
     }
 
     companion object {
