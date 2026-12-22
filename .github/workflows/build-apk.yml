@@ -10,7 +10,7 @@ permissions:
 jobs:
   # The script the app adds to Instagram's pages, in Chromium (WebView's engine).
   page-script:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # newest one this Playwright version supports
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
